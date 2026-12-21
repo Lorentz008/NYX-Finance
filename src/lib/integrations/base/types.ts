@@ -140,6 +140,7 @@ export interface CreateCollectionRefundInput {
   currency: string;
   reason?: string;
   speed?: "normal" | "instant";
+  idempotencyKey?: string | null;
 }
 
 export interface CreateCollectionRefundResult {

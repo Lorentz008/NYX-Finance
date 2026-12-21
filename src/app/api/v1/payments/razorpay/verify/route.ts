@@ -63,8 +63,12 @@ export async function POST(req: NextRequest) {
       });
 
       if (existingPayment) {
-        return tx.payment.update({
-          where: { id: existingPayment.id },
+        const transitioned = await tx.payment.updateMany({
+          where: {
+            id: existingPayment.id,
+            organizationId: ctx.organization.id,
+            status: { not: "CAPTURED" },
+          },
           data: {
             providerPaymentId: parsed.razorpayPaymentId,
             status: "CAPTURED",
@@ -74,6 +78,27 @@ export async function POST(req: NextRequest) {
             capturedAt: new Date(),
           },
         });
+        if (transitioned.count === 1 && existingPayment.paymentLinkId) {
+          await tx.$queryRaw`
+            SELECT id FROM "PaymentLink"
+            WHERE id = ${existingPayment.paymentLinkId} AND "organizationId" = ${ctx.organization.id}
+            FOR UPDATE
+          `;
+          const link = await tx.paymentLink.findUnique({
+            where: { id: existingPayment.paymentLinkId },
+          });
+          if (link) {
+            const nextPaid = Math.min(link.amountMinor, link.amountPaidMinor + order.amountMinor);
+            await tx.paymentLink.update({
+              where: { id: link.id },
+              data: {
+                amountPaidMinor: nextPaid,
+                status: nextPaid >= link.amountMinor ? "PAID" : "PARTIALLY_PAID",
+              },
+            });
+          }
+        }
+        return tx.payment.findUniqueOrThrow({ where: { id: existingPayment.id } });
       }
 
       return tx.payment.create({

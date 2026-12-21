@@ -245,9 +245,18 @@ export async function capturePaymentById(params: {
   const taxMinor = calculateTaxMinor(feeMinor);
 
   const updated = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT id FROM "Payment"
+      WHERE id = ${existing.id} AND "organizationId" = ${params.organizationId}
+      FOR UPDATE
+    `;
     const attemptCount = await tx.paymentAttempt.count({ where: { paymentId: existing.id } });
-    const p = await tx.payment.update({
-      where: { id: existing.id },
+    const transitioned = await tx.payment.updateMany({
+      where: {
+        id: existing.id,
+        organizationId: params.organizationId,
+        status: "AUTHORIZED",
+      },
       data: {
         status: "CAPTURED",
         feeMinor,
@@ -255,11 +264,37 @@ export async function capturePaymentById(params: {
         capturedAt: new Date(),
       },
     });
+    if (transitioned.count !== 1) {
+      throw new HttpError(
+        409,
+        "INVALID_STATE",
+        "Payment state changed concurrently before capture completed."
+      );
+    }
+    const p = await tx.payment.findUniqueOrThrow({ where: { id: existing.id } });
     if (existing.orderId) {
       await tx.order.update({
         where: { id: existing.orderId },
         data: { status: "PAID", amountPaidMinor: existing.amountMinor },
       });
+    }
+    if (existing.paymentLinkId) {
+      await tx.$queryRaw`
+        SELECT id FROM "PaymentLink"
+        WHERE id = ${existing.paymentLinkId} AND "organizationId" = ${params.organizationId}
+        FOR UPDATE
+      `;
+      const link = await tx.paymentLink.findUnique({ where: { id: existing.paymentLinkId } });
+      if (link) {
+        const nextPaid = Math.min(link.amountMinor, link.amountPaidMinor + existing.amountMinor);
+        await tx.paymentLink.update({
+          where: { id: link.id },
+          data: {
+            amountPaidMinor: nextPaid,
+            status: nextPaid >= link.amountMinor ? "PAID" : "PARTIALLY_PAID",
+          },
+        });
+      }
     }
     await tx.paymentAttempt.create({
       data: {
@@ -397,70 +432,175 @@ export async function createRefundForPayment(params: {
   actorId?: string | null;
   actorEmail?: string | null;
 }) {
-  const payment = await prisma.payment.findFirst({
-    where: { id: params.paymentId, organizationId: params.organizationId },
-  });
+  // Step 1: Short PostgreSQL row-locked reservation (committed before external provider call)
+  const reservation = await prisma.$transaction(async (tx) => {
+    const locks = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "Payment"
+      WHERE id = ${params.paymentId} AND "organizationId" = ${params.organizationId}
+      FOR UPDATE
+    `;
+    if (locks.length === 0) {
+      throw new HttpError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
+    }
 
-  if (!payment) {
-    throw new HttpError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
-  }
+    const payment = await tx.payment.findFirst({
+      where: { id: params.paymentId, organizationId: params.organizationId },
+    });
+    if (!payment) {
+      throw new HttpError(404, "PAYMENT_NOT_FOUND", "Payment not found.");
+    }
 
-  if (payment.status !== "CAPTURED" && payment.status !== "PARTIALLY_REFUNDED") {
-    throw new HttpError(
-      400,
-      "PAYMENT_NOT_REFUNDABLE",
-      `Cannot refund a payment with status ${payment.status}.`
-    );
-  }
+    if (params.idempotencyKey) {
+      const existingByKey = await tx.refund.findUnique({
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: params.organizationId,
+            idempotencyKey: params.idempotencyKey,
+          },
+        },
+      });
+      if (existingByKey) {
+        if (existingByKey.status === "PROCESSED") {
+          return { replay: true as const, refund: existingByKey, payment };
+        }
+        if (existingByKey.status === "PENDING") {
+          throw new HttpError(
+            409,
+            "REFUND_IN_PROGRESS",
+            "A refund with this Idempotency-Key is currently processing."
+          );
+        }
+        // Previous attempt with same key failed cleanly; suffix old key so retry can re-reserve
+        await tx.refund.update({
+          where: { id: existingByKey.id },
+          data: { idempotencyKey: `${params.idempotencyKey}:failed:${existingByKey.id}` },
+        });
+      }
+    }
 
-  const refundableMinor = payment.amountMinor - payment.refundedMinor;
-  const refundAmount = params.amountMinor ?? refundableMinor;
+    if (payment.status !== "CAPTURED" && payment.status !== "PARTIALLY_REFUNDED") {
+      throw new HttpError(
+        400,
+        "PAYMENT_NOT_REFUNDABLE",
+        `Cannot refund a payment with status ${payment.status}.`
+      );
+    }
 
-  if (refundAmount <= 0 || refundAmount > refundableMinor) {
-    throw new HttpError(
-      400,
-      "INVALID_REFUND_AMOUNT",
-      `Refund amount exceeds refundable balance (${refundableMinor} minor units).`
-    );
-  }
+    const refundableMinor = payment.amountMinor - payment.refundedMinor;
+    const refundAmount = params.amountMinor ?? refundableMinor;
 
-  const provider = getPaymentProvider(params.mode);
-  const providerRefund = await provider.createRefund({
-    providerPaymentId: payment.providerPaymentId || payment.id,
-    amountMinor: refundAmount,
-    currency: payment.currency,
-    reason: params.reason,
-    speed: params.speed,
-  });
+    if (refundAmount <= 0 || refundAmount > refundableMinor) {
+      throw new HttpError(
+        400,
+        "INVALID_REFUND_AMOUNT",
+        `Refund amount exceeds refundable balance (${Math.max(0, refundableMinor)} minor units).`
+      );
+    }
 
-  const nextRefundedMinor = payment.refundedMinor + refundAmount;
-  const nextStatus =
-    nextRefundedMinor >= payment.amountMinor ? "REFUNDED" : "PARTIALLY_REFUNDED";
+    const reservedPayment = await tx.payment.update({
+      where: { id: payment.id },
+      data: {
+        refundedMinor: { increment: refundAmount },
+      },
+    });
 
-  const { refund, updatedPayment } = await prisma.$transaction(async (tx) => {
-    const r = await tx.refund.create({
+    const pendingRefund = await tx.refund.create({
       data: {
         organizationId: params.organizationId,
         paymentId: payment.id,
         amountMinor: refundAmount,
         currency: payment.currency,
         reason: params.reason || "Requested by merchant",
-        status: providerRefund.status,
+        status: "PENDING",
         speed: params.speed || "normal",
-        providerRefundId: providerRefund.providerRefundId,
         idempotencyKey: params.idempotencyKey ?? null,
+        isSimulated: params.mode === "TEST",
+      },
+    });
+
+    return {
+      replay: false as const,
+      payment: reservedPayment,
+      refund: pendingRefund,
+      refundAmount,
+    };
+  });
+
+  if (reservation.replay) {
+    return { refund: reservation.refund, payment: reservation.payment };
+  }
+
+  // Step 2: Execute external provider refund outside open DB transaction
+  let providerRefund: Awaited<ReturnType<ReturnType<typeof getPaymentProvider>["createRefund"]>>;
+  try {
+    const provider = getPaymentProvider(params.mode);
+    providerRefund = await provider.createRefund({
+      providerPaymentId: reservation.payment.providerPaymentId || reservation.payment.id,
+      amountMinor: reservation.refundAmount,
+      currency: reservation.payment.currency,
+      reason: params.reason,
+      speed: params.speed,
+    });
+  } catch (err) {
+    await releaseFailedPaymentRefundReservation({
+      organizationId: params.organizationId,
+      paymentId: reservation.payment.id,
+      refundId: reservation.refund.id,
+      refundAmount: reservation.refundAmount,
+    });
+    throw err;
+  }
+
+  if (providerRefund.status === "FAILED") {
+    await releaseFailedPaymentRefundReservation({
+      organizationId: params.organizationId,
+      paymentId: reservation.payment.id,
+      refundId: reservation.refund.id,
+      refundAmount: reservation.refundAmount,
+    });
+    throw new HttpError(502, "PROVIDER_REFUND_FAILED", "Provider rejected the refund request.");
+  }
+
+  // Step 3: Finalize confirmed/pending provider refund & payment status atomically
+  const { refund, updatedPayment } = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT id FROM "Payment"
+      WHERE id = ${reservation.payment.id} AND "organizationId" = ${params.organizationId}
+      FOR UPDATE
+    `;
+
+    const r = await tx.refund.update({
+      where: { id: reservation.refund.id },
+      data: {
+        status: providerRefund.status,
+        providerRefundId: providerRefund.providerRefundId,
         isSimulated: providerRefund.isSimulated,
         processedAt: providerRefund.status === "PROCESSED" ? new Date() : null,
       },
     });
 
-    const p = await tx.payment.update({
-      where: { id: payment.id },
-      data: {
-        refundedMinor: nextRefundedMinor,
-        status: nextStatus,
-      },
+    const pFresh = await tx.payment.findUniqueOrThrow({
+      where: { id: reservation.payment.id },
     });
+
+    let p = pFresh;
+    if (providerRefund.status === "PROCESSED") {
+      const processedSum = await tx.refund.aggregate({
+        where: {
+          organizationId: params.organizationId,
+          paymentId: pFresh.id,
+          status: "PROCESSED",
+        },
+        _sum: { amountMinor: true },
+      });
+      const confirmedMinor = processedSum._sum.amountMinor ?? 0;
+      const nextStatus =
+        confirmedMinor >= pFresh.amountMinor ? "REFUNDED" : "PARTIALLY_REFUNDED";
+      p = await tx.payment.update({
+        where: { id: pFresh.id },
+        data: { status: nextStatus },
+      });
+    }
 
     return { refund: r, updatedPayment: p };
   });
@@ -471,7 +611,7 @@ export async function createRefundForPayment(params: {
     externalEventId: `${refund.id}_processed`,
     payload: {
       refundId: refund.id,
-      paymentId: payment.id,
+      paymentId: updatedPayment.id,
       amountMinor: refund.amountMinor,
       currency: refund.currency,
       status: refund.status,
@@ -487,7 +627,7 @@ export async function createRefundForPayment(params: {
     resourceType: "Refund",
     resourceId: refund.id,
     metadata: {
-      paymentId: payment.id,
+      paymentId: updatedPayment.id,
       amountMinor: refund.amountMinor,
     },
   });
@@ -495,12 +635,66 @@ export async function createRefundForPayment(params: {
   await createNotification({
     organizationId: params.organizationId,
     title: refund.isSimulated ? "Simulated Refund Processed" : "Refund Processed",
-    message: `Refund ${refund.id} for payment ${payment.id} processed.`,
+    message: `Refund ${refund.id} for payment ${updatedPayment.id} processed.`,
     type: "INFO",
     link: `/dashboard/refunds`,
   });
 
   return { refund, payment: updatedPayment };
+}
+
+async function releaseFailedPaymentRefundReservation(params: {
+  organizationId: string;
+  paymentId: string;
+  refundId: string;
+  refundAmount: number;
+}) {
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT id FROM "Payment"
+      WHERE id = ${params.paymentId} AND "organizationId" = ${params.organizationId}
+      FOR UPDATE
+    `;
+
+    const markedFailed = await tx.refund.updateMany({
+      where: {
+        id: params.refundId,
+        organizationId: params.organizationId,
+        status: "PENDING",
+      },
+      data: {
+        status: "FAILED",
+      },
+    });
+
+    if (markedFailed.count === 1) {
+      const current = await tx.payment.findUnique({ where: { id: params.paymentId } });
+      if (current) {
+        const nextRefunded = Math.max(0, current.refundedMinor - params.refundAmount);
+        const processedAgg = await tx.refund.aggregate({
+          where: {
+            organizationId: params.organizationId,
+            paymentId: params.paymentId,
+            status: "PROCESSED",
+          },
+          _sum: { amountMinor: true },
+        });
+        const confirmed = processedAgg._sum.amountMinor ?? 0;
+        await tx.payment.update({
+          where: { id: current.id },
+          data: {
+            refundedMinor: nextRefunded,
+            status:
+              confirmed >= current.amountMinor
+                ? "REFUNDED"
+                : confirmed > 0
+                  ? "PARTIALLY_REFUNDED"
+                  : "CAPTURED",
+          },
+        });
+      }
+    }
+  });
 }
 
 export async function createSimulatedSettlement(params: {

@@ -99,13 +99,15 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
   private async requestForm<T>(
     path: string,
     method: "GET" | "POST" = "GET",
-    params?: URLSearchParams
+    params?: URLSearchParams,
+    extraHeaders?: Record<string, string>
   ): Promise<T> {
     const res = await fetch(`${STRIPE_API}${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${this.secretKey}`,
         ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+        ...(extraHeaders || {}),
       },
       body: method === "POST" && params ? params.toString() : undefined,
       signal: AbortSignal.timeout(12_000),
@@ -250,7 +252,12 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
     params.set("amount", String(input.amountMinor));
     if (input.reason) params.set("metadata[reason]", input.reason);
 
-    const data = await this.requestForm<{ id: string; status: string }>("/refunds", "POST", params);
+    const data = await this.requestForm<{ id: string; status: string }>(
+      "/refunds",
+      "POST",
+      params,
+      input.idempotencyKey ? { "Idempotency-Key": input.idempotencyKey } : undefined
+    );
     return {
       providerRefundId: data.id,
       status:

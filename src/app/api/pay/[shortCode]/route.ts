@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
-import { createOrderAndPayment } from "@/lib/payment-engine/service";
+import { processPaymentLinkAttempt } from "@/lib/payments/payment-link-checkout";
 
 const payLinkSchema = z.object({
   method: z.enum([
@@ -85,77 +85,26 @@ export async function POST(
     if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
 
     const { shortCode } = await context.params;
-    const link = await prisma.paymentLink.findUnique({
-      where: { shortCode },
-      include: { organization: true },
-    });
-
-    if (!link) {
-      throw new HttpError(404, "LINK_NOT_FOUND", "Payment link not found.");
-    }
-    if (link.status === "CANCELLED" || link.status === "EXPIRED" || link.status === "PAID") {
-      throw new HttpError(
-        400,
-        "LINK_UNAVAILABLE",
-        `Payment link cannot accept payments (status: ${link.status}).`
-      );
-    }
-    if (link.expiresAt && link.expiresAt < new Date()) {
-      await prisma.paymentLink.update({
-        where: { id: link.id },
-        data: { status: "EXPIRED" },
-      });
-      throw new HttpError(400, "LINK_EXPIRED", "Payment link has expired.");
-    }
-
     const parsed = payLinkSchema.parse(await req.json());
-    const remainingMinor = Math.max(0, link.amountMinor - link.amountPaidMinor);
-    const payAmount = parsed.amountMinor ?? remainingMinor;
+    const idempotencyKey = req.headers.get("idempotency-key");
 
-    if (!link.allowPartial && payAmount !== remainingMinor) {
-      throw new HttpError(
-        400,
-        "PARTIAL_NOT_ALLOWED",
-        "Partial payments are disabled for this link."
-      );
-    }
-    if (payAmount <= 0 || payAmount > remainingMinor) {
-      throw new HttpError(
-        400,
-        "INVALID_AMOUNT",
-        `Amount must be between 1 and ${remainingMinor} minor units.`
-      );
-    }
-
-    const { payment } = await createOrderAndPayment({
-      organizationId: link.organizationId,
-      mode: link.organization.mode,
-      amountMinor: payAmount,
-      currency: link.currency,
+    const { payment, paymentLink, replayed } = await processPaymentLinkAttempt({
+      shortCode,
       method: parsed.method,
-      customerId: link.customerId,
-      customerName: parsed.customerName || link.customerName || "Link Checkout User",
-      customerEmail: parsed.customerEmail || link.customerEmail || undefined,
-      paymentLinkId: link.id,
-      description: `Payment Link: ${link.title}`,
+      amountMinor: parsed.amountMinor,
+      customerName: parsed.customerName,
+      customerEmail: parsed.customerEmail,
       simulateOutcome: parsed.simulateOutcome,
+      idempotencyKey,
     });
 
-    let updatedLink = link;
-    if (payment.status === "CAPTURED") {
-      const nextPaid = link.amountPaidMinor + payAmount;
-      const nextStatus = nextPaid >= link.amountMinor ? "PAID" : "PARTIALLY_PAID";
-      updatedLink = await prisma.paymentLink.update({
-        where: { id: link.id },
-        data: {
-          amountPaidMinor: nextPaid,
-          status: nextStatus,
-        },
-        include: { organization: true },
-      });
-    }
-
-    return NextResponse.json({ payment, paymentLink: updatedLink }, { status: 201 });
+    return NextResponse.json(
+      { payment, paymentLink },
+      {
+        status: replayed ? 200 : 201,
+        ...(replayed ? { headers: { "X-Idempotent-Replay": "true" } } : {}),
+      }
+    );
   } catch (err) {
     return handleApiError(err);
   }

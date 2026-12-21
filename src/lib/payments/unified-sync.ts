@@ -64,88 +64,115 @@ export async function upsertExternalTransaction(input: UpsertExternalTxInput) {
   const netAmountMinor =
     input.netAmountMinor ?? input.grossAmountMinor - feeMinor;
 
-  const tx = await prisma.externalTransaction.upsert({
-    where: {
-      organizationId_provider_externalTransactionId: {
-        organizationId: input.organizationId,
-        provider: input.provider.toLowerCase(),
-        externalTransactionId: input.externalTransactionId,
-      },
-    },
-    update: {
-      status: input.status,
-      feeMinor,
-      taxMinor,
-      netAmountMinor,
-      externalPaymentId: input.externalPaymentId ?? undefined,
-      externalOrderId: input.externalOrderId ?? undefined,
-      externalPayoutRef: input.externalPayoutRef ?? undefined,
-      paymentLinkId: input.paymentLinkId ?? undefined,
-      qrCodeId: input.qrCodeId ?? undefined,
-      invoiceId: input.invoiceId ?? undefined,
-      customerId: input.customerId ?? undefined,
-      rawData: (input.rawData ?? undefined) as Prisma.InputJsonValue | undefined,
-    },
-    create: {
-      organizationId: input.organizationId,
-      providerConnectionId: input.providerConnectionId || null,
-      importedFileId: input.importedFileId || null,
-      customerId: input.customerId || null,
-      paymentLinkId: input.paymentLinkId || null,
-      qrCodeId: input.qrCodeId || null,
-      invoiceId: input.invoiceId || null,
-      provider: input.provider.toLowerCase(),
-      sourceType: input.sourceType,
-      externalTransactionId: input.externalTransactionId,
-      externalPaymentId: input.externalPaymentId || null,
-      externalOrderId: input.externalOrderId || null,
-      externalPayoutRef: input.externalPayoutRef || null,
-      transactionType: input.transactionType ?? "PAYMENT",
-      paymentMethod: input.paymentMethod || "OTHER",
-      grossAmountMinor: input.grossAmountMinor,
-      feeMinor,
-      taxMinor,
-      netAmountMinor,
-      currency,
-      currencyDecimals: decimals,
-      status: input.status,
-      transactionDate: input.transactionDate,
-      isSimulated: Boolean(input.isSimulated),
-      rawData: (input.rawData ?? undefined) as Prisma.InputJsonValue | undefined,
-    },
-  });
+  const providerLower = input.provider.toLowerCase();
 
-  // Update associated QRCode / PaymentLink statuses on confirmed payment
-  if (input.status === "SUCCESSFUL") {
-    if (input.qrCodeId) {
-      const qr = await prisma.qRCode.findFirst({
-        where: { id: input.qrCodeId, organizationId: input.organizationId },
-      });
-      if (qr && qr.usageMode === "SINGLE_USE" && qr.status === "ACTIVE") {
-        await prisma.qRCode.update({
-          where: { id: qr.id },
+  return prisma.$transaction(async (txDb) => {
+    const prior = await txDb.externalTransaction.findUnique({
+      where: {
+        organizationId_provider_externalTransactionId: {
+          organizationId: input.organizationId,
+          provider: providerLower,
+          externalTransactionId: input.externalTransactionId,
+        },
+      },
+      select: { id: true, status: true },
+    });
+
+    const tx = await txDb.externalTransaction.upsert({
+      where: {
+        organizationId_provider_externalTransactionId: {
+          organizationId: input.organizationId,
+          provider: providerLower,
+          externalTransactionId: input.externalTransactionId,
+        },
+      },
+      update: {
+        status: input.status,
+        feeMinor,
+        taxMinor,
+        netAmountMinor,
+        externalPaymentId: input.externalPaymentId ?? undefined,
+        externalOrderId: input.externalOrderId ?? undefined,
+        externalPayoutRef: input.externalPayoutRef ?? undefined,
+        paymentLinkId: input.paymentLinkId ?? undefined,
+        qrCodeId: input.qrCodeId ?? undefined,
+        invoiceId: input.invoiceId ?? undefined,
+        customerId: input.customerId ?? undefined,
+        rawData: (input.rawData ?? undefined) as Prisma.InputJsonValue | undefined,
+      },
+      create: {
+        organizationId: input.organizationId,
+        providerConnectionId: input.providerConnectionId || null,
+        importedFileId: input.importedFileId || null,
+        customerId: input.customerId || null,
+        paymentLinkId: input.paymentLinkId || null,
+        qrCodeId: input.qrCodeId || null,
+        invoiceId: input.invoiceId || null,
+        provider: providerLower,
+        sourceType: input.sourceType,
+        externalTransactionId: input.externalTransactionId,
+        externalPaymentId: input.externalPaymentId || null,
+        externalOrderId: input.externalOrderId || null,
+        externalPayoutRef: input.externalPayoutRef || null,
+        transactionType: input.transactionType ?? "PAYMENT",
+        paymentMethod: input.paymentMethod || "OTHER",
+        grossAmountMinor: input.grossAmountMinor,
+        feeMinor,
+        taxMinor,
+        netAmountMinor,
+        currency,
+        currencyDecimals: decimals,
+        status: input.status,
+        transactionDate: input.transactionDate,
+        isSimulated: Boolean(input.isSimulated),
+        rawData: (input.rawData ?? undefined) as Prisma.InputJsonValue | undefined,
+      },
+    });
+
+    const transitionedToSuccessful =
+      input.status === "SUCCESSFUL" && prior?.status !== "SUCCESSFUL";
+
+    // Update associated QRCode / PaymentLink statuses only on first confirmed transition
+    if (transitionedToSuccessful) {
+      if (input.qrCodeId) {
+        await txDb.qRCode.updateMany({
+          where: {
+            id: input.qrCodeId,
+            organizationId: input.organizationId,
+            usageMode: "SINGLE_USE",
+            status: "ACTIVE",
+          },
           data: { status: "PAID" },
         });
       }
-    }
-    if (input.paymentLinkId) {
-      const link = await prisma.paymentLink.findFirst({
-        where: { id: input.paymentLinkId, organizationId: input.organizationId },
-      });
-      if (link) {
-        const nextPaid = link.amountPaidMinor + input.grossAmountMinor;
-        await prisma.paymentLink.update({
-          where: { id: link.id },
-          data: {
-            amountPaidMinor: nextPaid,
-            status: nextPaid >= link.amountMinor ? "PAID" : "PARTIALLY_PAID",
-          },
+      // GATEWAY_SANDBOX rows mirror Payment records whose PaymentLink accounting is already atomic
+      if (input.paymentLinkId && input.sourceType !== "GATEWAY_SANDBOX") {
+        await txDb.$queryRaw`
+          SELECT id FROM "PaymentLink"
+          WHERE id = ${input.paymentLinkId} AND "organizationId" = ${input.organizationId}
+          FOR UPDATE
+        `;
+        const link = await txDb.paymentLink.findFirst({
+          where: { id: input.paymentLinkId, organizationId: input.organizationId },
         });
+        if (link && link.status !== "CANCELLED" && link.status !== "EXPIRED") {
+          const nextPaid = Math.min(
+            link.amountMinor,
+            link.amountPaidMinor + input.grossAmountMinor
+          );
+          await txDb.paymentLink.update({
+            where: { id: link.id },
+            data: {
+              amountPaidMinor: nextPaid,
+              status: nextPaid >= link.amountMinor ? "PAID" : "PARTIALLY_PAID",
+            },
+          });
+        }
       }
     }
-  }
 
-  return tx;
+    return tx;
+  });
 }
 
 /**
