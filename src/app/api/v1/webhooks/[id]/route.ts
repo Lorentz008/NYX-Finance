@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
 import { dispatchWebhookEvent } from "@/lib/payment-engine/webhooks";
+import {
+  validateOutboundWebhookUrl,
+  WebhookSsrfError,
+} from "@/lib/security/outbound-webhook";
 
 export async function PATCH(
   req: NextRequest,
@@ -12,16 +16,43 @@ export async function PATCH(
   try {
     const ctx = await requireTenantContext(req, "developers:write");
     const { id } = await context.params;
-    const { active } = z.object({ active: z.boolean() }).parse(await req.json());
+    const parsed = z
+      .object({
+        active: z.boolean().optional(),
+        url: z.string().url("Valid HTTPS webhook URL is required").optional(),
+      })
+      .refine((v) => v.active !== undefined || v.url !== undefined, {
+        message: "Provide active or url to update.",
+      })
+      .parse(await req.json());
 
     const existing = await prisma.webhook.findFirst({
       where: { id, organizationId: ctx.organization.id },
     });
     if (!existing) throw new HttpError(404, "WEBHOOK_NOT_FOUND", "Webhook not found.");
 
+    if (parsed.url) {
+      try {
+        await validateOutboundWebhookUrl(parsed.url, {
+          allowSandboxHostWithoutDns: existing.mode === "TEST",
+        });
+      } catch (err) {
+        throw new HttpError(
+          400,
+          "INVALID_WEBHOOK_URL",
+          err instanceof WebhookSsrfError
+            ? err.message
+            : "Webhook URL failed security validation."
+        );
+      }
+    }
+
     const updated = await prisma.webhook.update({
       where: { id },
-      data: { active },
+      data: {
+        ...(parsed.active !== undefined ? { active: parsed.active } : {}),
+        ...(parsed.url !== undefined ? { url: parsed.url.trim() } : {}),
+      },
       select: { id: true, url: true, active: true, events: true, secretPreview: true },
     });
 

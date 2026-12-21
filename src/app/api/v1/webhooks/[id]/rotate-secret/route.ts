@@ -4,6 +4,7 @@ import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
 import { generateWebhookSecret } from "@/lib/crypto";
 import { recordAuditLog } from "@/lib/audit";
+import { encryptWebhookSecretForStorage } from "@/lib/payment-engine/webhook-secrets";
 
 export async function POST(
   req: NextRequest,
@@ -21,11 +22,13 @@ export async function POST(
     }
 
     const nextSecret = generateWebhookSecret();
+    const encryptedFields = encryptWebhookSecretForStorage(nextSecret.rawSecret);
     const updated = await prisma.webhook.update({
       where: { id },
       data: {
         secretPreview: nextSecret.secretPreview,
-        signingSecret: nextSecret.rawSecret,
+        signingSecret: encryptedFields.signingSecret,
+        signingSecretEncrypted: encryptedFields.signingSecretEncrypted,
         lastRotatedAt: new Date(),
       },
       select: {

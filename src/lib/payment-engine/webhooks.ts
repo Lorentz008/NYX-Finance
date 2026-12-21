@@ -3,93 +3,15 @@ import { prisma } from "@/lib/prisma";
 import { signWebhookPayload } from "@/lib/crypto";
 import { logStructured } from "@/lib/audit";
 import { HttpError } from "@/lib/rbac";
-
-function isSafeWebhookUrl(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    if (u.protocol === "https:") {
-      // Block private metadata/loopback targets on https
-      const host = u.hostname.toLowerCase();
-      if (host === "169.254.169.254" || host.endsWith(".internal")) return false;
-      return true;
-    }
-    if (
-      process.env.NODE_ENV !== "production" &&
-      (u.hostname === "localhost" || u.hostname === "127.0.0.1")
-    ) {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-async function attemptHttpDelivery(params: {
-  url: string;
-  bodyJson: string;
-  signature: string;
-  eventType: string;
-}): Promise<{
-  deliveryStatus: "DELIVERED" | "FAILED";
-  httpStatus: number;
-  responseBody: string;
-}> {
-  // Never make outbound network requests to placeholder/demo receivers
-  const host = new URL(params.url).hostname.toLowerCase();
-  if (
-    host === "demo-receiver.nyxpay.dev" ||
-    host === "example.com" ||
-    host.endsWith(".example.com")
-  ) {
-    return {
-      deliveryStatus: "DELIVERED",
-      httpStatus: 200,
-      responseBody: '{"received":true,"mode":"simulated_sandbox"}',
-    };
-  }
-
-  if (!isSafeWebhookUrl(params.url)) {
-    return {
-      deliveryStatus: "FAILED",
-      httpStatus: 400,
-      responseBody: "Blocked unsafe or non-HTTPS webhook target URL.",
-    };
-  }
-
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(params.url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Nyx-Signature": params.signature,
-        "X-Nyx-Event": params.eventType,
-      },
-      body: params.bodyJson,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    return {
-      httpStatus: res.status,
-      deliveryStatus: res.ok ? "DELIVERED" : "FAILED",
-      responseBody: (await res.text()).slice(0, 500) || `HTTP ${res.status}`,
-    };
-  } catch (err) {
-    return {
-      deliveryStatus: "FAILED",
-      httpStatus: 502,
-      responseBody: err instanceof Error ? err.message : "Delivery timeout",
-    };
-  }
-}
+import { deliverWebhookSafely } from "@/lib/security/outbound-webhook";
+import { resolveWebhookSigningSecret } from "@/lib/payment-engine/webhook-secrets";
 
 export async function dispatchWebhookEvent(params: {
   organizationId: string;
   eventType: string;
   externalEventId?: string;
   payload: Record<string, unknown>;
+  deliver?: typeof deliverWebhookSafely;
 }) {
   const endpoints = await prisma.webhook.findMany({
     where: {
@@ -132,8 +54,10 @@ export async function dispatchWebhookEvent(params: {
       }
     }
 
-    const signature = signWebhookPayload(bodyJson, endpoint.signingSecret);
-    const attempt = await attemptHttpDelivery({
+    const rawSecret = resolveWebhookSigningSecret(endpoint);
+    const signature = signWebhookPayload(bodyJson, rawSecret);
+    const deliver = params.deliver ?? deliverWebhookSafely;
+    const attempt = await deliver({
       url: endpoint.url,
       bodyJson,
       signature,
@@ -179,6 +103,7 @@ export async function dispatchWebhookEvent(params: {
 export async function redeliverWebhookEvent(params: {
   organizationId: string;
   eventId: string;
+  deliver?: typeof deliverWebhookSafely;
 }) {
   const existing = await prisma.webhookEvent.findFirst({
     where: {
@@ -193,9 +118,11 @@ export async function redeliverWebhookEvent(params: {
   }
 
   const bodyJson = JSON.stringify(existing.payload);
-  const signature = signWebhookPayload(bodyJson, existing.webhook.signingSecret);
+  const rawSecret = resolveWebhookSigningSecret(existing.webhook);
+  const signature = signWebhookPayload(bodyJson, rawSecret);
 
-  const attempt = await attemptHttpDelivery({
+  const deliver = params.deliver ?? deliverWebhookSafely;
+  const attempt = await deliver({
     url: existing.webhook.url,
     bodyJson,
     signature,

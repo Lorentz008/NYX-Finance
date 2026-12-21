@@ -4,6 +4,7 @@ import { verifyWebhookSignature } from "@/lib/crypto";
 import { handleApiError } from "@/lib/api-utils";
 import { requireTenantContext } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
+import { resolveWebhookSigningSecret } from "@/lib/payment-engine/webhook-secrets";
 
 const verifySchema = z.object({
   webhookId: z.string().optional(),
@@ -22,7 +23,9 @@ export async function POST(req: NextRequest) {
       const wh = await prisma.webhook.findFirst({
         where: { id: parsed.webhookId, organizationId: ctx.organization.id },
       });
-      secret = wh?.signingSecret;
+      if (wh) {
+        secret = resolveWebhookSigningSecret(wh);
+      }
     }
 
     if (!secret) {

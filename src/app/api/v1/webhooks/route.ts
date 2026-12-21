@@ -1,13 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireTenantContext } from "@/lib/rbac";
+import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
 import { generateWebhookSecret } from "@/lib/crypto";
 import { recordAuditLog } from "@/lib/audit";
+import {
+  validateOutboundWebhookUrl,
+  WebhookSsrfError,
+} from "@/lib/security/outbound-webhook";
+import { encryptWebhookSecretForStorage } from "@/lib/payment-engine/webhook-secrets";
 
 const webhookSchema = z.object({
-  url: z.string().url("Valid HTTPS/HTTP webhook URL is required"),
+  url: z.string().url("Valid HTTPS webhook URL is required"),
   description: z.string().max(200).optional(),
   events: z.array(z.string().min(1)).min(1, "Select at least one event"),
   mode: z.enum(["TEST", "LIVE"]).default("TEST"),
@@ -53,7 +58,23 @@ export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "developers:write");
     const parsed = webhookSchema.parse(await req.json());
+
+    try {
+      await validateOutboundWebhookUrl(parsed.url, {
+        allowSandboxHostWithoutDns: parsed.mode === "TEST",
+      });
+    } catch (err) {
+      throw new HttpError(
+        400,
+        "INVALID_WEBHOOK_URL",
+        err instanceof WebhookSsrfError
+          ? err.message
+          : "Webhook URL failed security validation."
+      );
+    }
+
     const secret = generateWebhookSecret();
+    const encryptedFields = encryptWebhookSecretForStorage(secret.rawSecret);
 
     const webhook = await prisma.webhook.create({
       data: {
@@ -62,7 +83,8 @@ export async function POST(req: NextRequest) {
         description: parsed.description?.trim() || null,
         events: parsed.events,
         secretPreview: secret.secretPreview,
-        signingSecret: secret.rawSecret,
+        signingSecret: encryptedFields.signingSecret,
+        signingSecretEncrypted: encryptedFields.signingSecretEncrypted,
         active: true,
         mode: parsed.mode,
         maxRetries: parsed.maxRetries,

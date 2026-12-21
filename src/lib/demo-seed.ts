@@ -19,6 +19,7 @@ import {
   generateWebhookSecret,
   signWebhookPayload,
 } from "@/lib/crypto";
+import { encryptWebhookSecretForStorage } from "@/lib/payment-engine/webhook-secrets";
 
 function daysAgo(days: number, hoursOffset = 0): Date {
   return new Date(Date.now() - days * 86_400_000 - hoursOffset * 3_600_000);
@@ -607,6 +608,7 @@ export async function provisionDemoOrganization(params: {
   });
 
   const whSecret = generateWebhookSecret();
+  const whEncrypted = encryptWebhookSecretForStorage(whSecret.rawSecret);
   const webhook = await prisma.webhook.create({
     data: {
       organizationId: org.id,
@@ -614,7 +616,8 @@ export async function provisionDemoOrganization(params: {
       description: "Primary Demo Event Pipeline",
       events: ["payment.captured", "payment.failed", "refund.processed", "payout.processed"],
       secretPreview: whSecret.secretPreview,
-      signingSecret: whSecret.rawSecret,
+      signingSecret: whEncrypted.signingSecret,
+      signingSecretEncrypted: whEncrypted.signingSecretEncrypted,
       active: true,
       mode: "TEST",
     },
