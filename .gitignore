@@ -1,0 +1,40 @@
+# Dependencies & package stores
+node_modules
+.pnpm-store
+
+# Next.js & build outputs
+.next
+out
+build
+dist
+*.tsbuildinfo
+next-env.d.ts
+coverage
+.turbo
+
+# Environment files (keep *.example templates trackable)
+.env
+.env.*
+!.env.example
+
+# Expo & mobile build artifacts
+.expo/
+.expo-shared/
+web-build/
+apps/mobile/ios/
+apps/mobile/android/
+*.orig.*
+
+# Private credentials, keys, and certificates
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+
+# Local uploads, logs, and OS files
+.nyx-uploads
+*.log
+.DS_Store

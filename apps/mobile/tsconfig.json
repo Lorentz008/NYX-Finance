@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "moduleResolution": "bundler",
+    "jsx": "react-native",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@nyx/shared-types": ["../../packages/shared-types/src/index.ts"],
+      "@nyx/financial-core": ["../../packages/financial-core/src/index.ts"],
+      "@nyx/validation": ["../../packages/validation/src/index.ts"],
+      "@nyx/api-client": ["../../packages/api-client/src/index.ts"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx"]
+}

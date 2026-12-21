@@ -1,0 +1,165 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  Download,
+  FileSpreadsheet,
+  AlertTriangle,
+  Landmark,
+  RotateCcw,
+  Users,
+  Send,
+  Receipt,
+  Wallet,
+  TrendingUp,
+  Layers,
+} from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { DemoBanner } from "@/components/ui/empty-state";
+
+const REPORT_TYPES = [
+  {
+    type: "unified_payments",
+    title: "Unified All-Payments Ledger",
+    desc: "Cross-provider payment records across Razorpay, Stripe, CSV imports, and sandbox payments with reconciliation status.",
+    icon: Layers,
+    supportsWindow: true,
+  },
+  {
+    type: "profit_and_cashflow",
+    title: "FinOps Profit & Cash Flow Summary",
+    desc: "Multi-section statement separating gross collected, recognized revenue, fees, settlements, bank-verified cash, and recorded expenses.",
+    icon: TrendingUp,
+    supportsWindow: true,
+  },
+  {
+    type: "invoices",
+    title: "Customer Invoices Register",
+    desc: "Issued, partially paid, paid, and overdue invoices with subtotal, discounts, tax, and remaining balances.",
+    icon: Receipt,
+    supportsWindow: true,
+  },
+  {
+    type: "expenses",
+    title: "Business Expenses Ledger",
+    desc: "Manual and CSV-imported operating expenses by vendor, category, tax amount, and date.",
+    icon: Wallet,
+    supportsWindow: true,
+  },
+  {
+    type: "settlement_reconciliation",
+    title: "Settlement Reconciliation Statement",
+    desc: "Settled batches with UTR references, gross volume, fee + tax deductions, refund deductions, and net amounts.",
+    icon: Landmark,
+    supportsWindow: false,
+  },
+  {
+    type: "transactions",
+    title: "Gateway Payment Ledger",
+    desc: "Hosted/sandbox checkout payment attempts with method, customer, fees, taxes, refunds, and failure reasons.",
+    icon: FileSpreadsheet,
+    supportsWindow: false,
+  },
+  {
+    type: "refunds",
+    title: "Refund Audit Report",
+    desc: "Full and partial refunds with speed, reason codes, and processing timestamps.",
+    icon: RotateCcw,
+    supportsWindow: false,
+  },
+  {
+    type: "customers",
+    title: "Customer CRM Export",
+    desc: "Customer directory with segment tags, transaction counts, and lifetime spend.",
+    icon: Users,
+    supportsWindow: false,
+  },
+  {
+    type: "failures",
+    title: "Payment Failure Diagnostic Report",
+    desc: "Filtered export of failed transactions and issuer/sandbox decline reasons.",
+    icon: AlertTriangle,
+    supportsWindow: false,
+  },
+  {
+    type: "payouts",
+    title: "Payout Disbursement Report",
+    desc: "Beneficiary payout history, transfer mode, UTRs, and failure statuses.",
+    icon: Send,
+    supportsWindow: false,
+  },
+];
+
+export default function ReportsPage() {
+  const [range, setRange] = useState("90d");
+
+  function triggerDownload(type: string, format: "csv" | "excel", supportsWindow: boolean) {
+    const qs = new URLSearchParams({ type, format });
+    if (supportsWindow) {
+      qs.set("range", range);
+    }
+    window.location.href = `/api/v1/reports/export?${qs.toString()}`;
+  }
+
+  return (
+    <div className="space-y-5">
+      <DemoBanner />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-[#172033]">Financial Reports</h1>
+          <p className="text-xs text-[#64748B]">
+            Export sanitized, formula-safe CSV and Excel-compatible (UTF-8 BOM) statements generated from PostgreSQL.
+          </p>
+        </div>
+
+        <div className="w-40">
+          <Select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Export window">
+            <option value="today">Today</option>
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+            <option value="90d">Last 90 days</option>
+            <option value="this_month">This month</option>
+            <option value="last_month">Last month</option>
+            <option value="year">This year</option>
+            <option value="all">All time</option>
+          </Select>
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {REPORT_TYPES.map((r) => (
+          <Card key={r.type}>
+            <CardContent className="flex h-full flex-col justify-between p-5">
+              <div>
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] text-[#635BFF]">
+                  <r.icon className="h-4 w-4" />
+                </div>
+                <h2 className="mt-3.5 text-sm font-semibold text-[#172033]">{r.title}</h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#64748B]">{r.desc}</p>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => triggerDownload(r.type, "csv", r.supportsWindow)}
+                >
+                  <Download className="h-3.5 w-3.5" /> CSV
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => triggerDownload(r.type, "excel", r.supportsWindow)}
+                >
+                  <Download className="h-3.5 w-3.5" /> Excel-Compatible
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}

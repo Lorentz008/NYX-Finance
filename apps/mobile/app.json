@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "NYX Finance",
+    "slug": "nyx-finance",
+    "scheme": "nyxfinance",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "finance.nyx.app",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan payment QR codes and upload expense receipts.",
+        "NSFaceIDUsageDescription": "Unlock your NYX Finance workspace quickly and securely.",
+        "NSPhotoLibraryUsageDescription": "Attach receipt images to business expenses."
+      }
+    },
+    "android": {
+      "package": "finance.nyx.app",
+      "versionCode": 1,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "nyxfinance"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
+      "permissions": [
+        "CAMERA",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-local-authentication",
+      "expo-notifications"
+    ]
+  }
+}

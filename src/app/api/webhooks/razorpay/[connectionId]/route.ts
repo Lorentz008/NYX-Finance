@@ -1,0 +1,219 @@
+import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { decryptString } from "@/lib/security/encryption";
+import { verifyRazorpayWebhookSignature } from "@/lib/payment-engine/razorpay-provider";
+import { upsertExternalTransaction } from "@/lib/payments/unified-sync";
+import { logStructured } from "@/lib/audit";
+
+interface RazorpayTenantPayload {
+  event: string;
+  payload?: {
+    payment?: {
+      entity?: {
+        id: string;
+        order_id?: string;
+        amount?: number;
+        fee?: number;
+        tax?: number;
+        currency?: string;
+        status?: string;
+        method?: string;
+        email?: string;
+        created_at?: number;
+      };
+    };
+    payment_link?: {
+      entity?: {
+        id: string;
+        status?: string;
+      };
+    };
+    qr_code?: {
+      entity?: {
+        id: string;
+        status?: string;
+      };
+    };
+    refund?: {
+      entity?: {
+        id: string;
+        payment_id?: string;
+        amount?: number;
+        currency?: string;
+        created_at?: number;
+      };
+    };
+  };
+}
+
+export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ connectionId: string }> }
+) {
+  const { connectionId } = await context.params;
+  const connection = await prisma.providerConnection.findFirst({
+    where: { id: connectionId, provider: "RAZORPAY" },
+  });
+
+  if (!connection || connection.connectionStatus === "DISCONNECTED") {
+    return NextResponse.json(
+      { error: { code: "CONNECTION_NOT_ACTIVE", message: "Provider connection unavailable." } },
+      { status: 404 }
+    );
+  }
+
+  if (!connection.webhookSecretEncrypted) {
+    return NextResponse.json(
+      { error: { code: "WEBHOOK_SECRET_NOT_SET", message: "Webhook secret not configured." } },
+      { status: 503 }
+    );
+  }
+
+  const signature = req.headers.get("x-razorpay-signature");
+  if (!signature) {
+    return NextResponse.json(
+      { error: { code: "MISSING_SIGNATURE", message: "Missing X-Razorpay-Signature header." } },
+      { status: 400 }
+    );
+  }
+
+  const rawBody = await req.text();
+  const webhookSecret = decryptString(connection.webhookSecretEncrypted);
+  const valid = verifyRazorpayWebhookSignature({
+    rawBody,
+    signatureHeader: signature,
+    webhookSecret,
+  });
+
+  if (!valid) {
+    logStructured("warn", "tenant_razorpay_webhook_invalid_signature", {
+      connectionId,
+      organizationId: connection.organizationId,
+    });
+    return NextResponse.json(
+      { error: { code: "INVALID_SIGNATURE", message: "Invalid Razorpay webhook signature." } },
+      { status: 401 }
+    );
+  }
+
+  const parsed = JSON.parse(rawBody) as RazorpayTenantPayload;
+  const bodyDigest = crypto.createHash("sha256").update(rawBody).digest("hex").slice(0, 24);
+  const baseEventId =
+    req.headers.get("x-razorpay-event-id") ||
+    `${parsed.event}:${parsed.payload?.payment?.entity?.id || parsed.payload?.refund?.entity?.id || bodyDigest}`;
+  const scopedEventId = `${connection.id}:${baseEventId}`;
+
+  const existingEvent = await prisma.incomingProviderEvent.findUnique({
+    where: {
+      provider_externalEventId: {
+        provider: "razorpay",
+        externalEventId: scopedEventId,
+      },
+    },
+  });
+
+  if (existingEvent) {
+    return NextResponse.json({ received: true, duplicate: true });
+  }
+
+  await prisma.incomingProviderEvent.create({
+    data: {
+      organizationId: connection.organizationId,
+      providerConnectionId: connection.id,
+      provider: "razorpay",
+      externalEventId: scopedEventId,
+      eventType: parsed.event,
+      payload: parsed as unknown as Prisma.InputJsonValue,
+    },
+  });
+
+  const pay = parsed.payload?.payment?.entity;
+  const linkEntity = parsed.payload?.payment_link?.entity;
+  const qrEntity = parsed.payload?.qr_code?.entity;
+  const refund = parsed.payload?.refund?.entity;
+
+  if (pay?.id && pay.amount) {
+    let matchedLinkId: string | null = null;
+    if (linkEntity?.id) {
+      const link = await prisma.paymentLink.findFirst({
+        where: { organizationId: connection.organizationId, providerLinkId: linkEntity.id },
+      });
+      matchedLinkId = link?.id ?? null;
+    }
+
+    let matchedQrId: string | null = null;
+    if (qrEntity?.id) {
+      const qr = await prisma.qRCode.findFirst({
+        where: { organizationId: connection.organizationId, providerQrId: qrEntity.id },
+      });
+      matchedQrId = qr?.id ?? null;
+    }
+
+    const txStatus =
+      parsed.event === "payment.captured" ||
+      parsed.event === "payment_link.paid" ||
+      parsed.event === "qr_code.credited"
+        ? "SUCCESSFUL"
+        : parsed.event === "payment.failed"
+          ? "FAILED"
+          : "PENDING";
+
+    await upsertExternalTransaction({
+      organizationId: connection.organizationId,
+      providerConnectionId: connection.id,
+      paymentLinkId: matchedLinkId,
+      qrCodeId: matchedQrId,
+      provider: "razorpay",
+      sourceType: "WEBHOOK",
+      externalTransactionId: pay.id,
+      externalPaymentId: pay.id,
+      externalOrderId: pay.order_id || null,
+      transactionType: "PAYMENT",
+      paymentMethod: (pay.method || "OTHER").toUpperCase(),
+      grossAmountMinor: pay.amount,
+      feeMinor: pay.fee ?? 0,
+      taxMinor: pay.tax ?? 0,
+      netAmountMinor: pay.amount - (pay.fee ?? 0),
+      currency: (pay.currency || "INR").toUpperCase(),
+      status: txStatus,
+      transactionDate: pay.created_at ? new Date(pay.created_at * 1000) : new Date(),
+      isSimulated: connection.mode === "TEST",
+      rawData: parsed as unknown as Record<string, unknown>,
+    });
+
+    await prisma.notification.create({
+      data: {
+        organizationId: connection.organizationId,
+        eventType: txStatus === "SUCCESSFUL" ? "payment.received" : "payment.failed",
+        title: txStatus === "SUCCESSFUL" ? "Razorpay Payment Received" : "Razorpay Payment Failed",
+        message: `Webhook verified (${pay.id}) via ${connection.displayName}.`,
+        type: txStatus === "SUCCESSFUL" ? "SUCCESS" : "DANGER",
+        link: "/dashboard/payments",
+      },
+    });
+  } else if (refund?.id && refund.amount) {
+    await upsertExternalTransaction({
+      organizationId: connection.organizationId,
+      providerConnectionId: connection.id,
+      provider: "razorpay",
+      sourceType: "WEBHOOK",
+      externalTransactionId: refund.id,
+      externalPaymentId: refund.payment_id || null,
+      transactionType: "REFUND",
+      paymentMethod: "OTHER",
+      grossAmountMinor: refund.amount,
+      feeMinor: 0,
+      taxMinor: 0,
+      netAmountMinor: -refund.amount,
+      currency: (refund.currency || "INR").toUpperCase(),
+      status: "REFUNDED",
+      transactionDate: refund.created_at ? new Date(refund.created_at * 1000) : new Date(),
+      isSimulated: connection.mode === "TEST",
+      rawData: parsed as unknown as Record<string, unknown>,
+    });
+  }
+
+  return NextResponse.json({ received: true, processed: true });
+}

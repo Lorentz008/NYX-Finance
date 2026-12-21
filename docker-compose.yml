@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nyx-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nyx
+      POSTGRES_PASSWORD: nyx_dev_password
+      POSTGRES_DB: nyx
+    ports:
+      - "5432:5432"
+    volumes:
+      - nyx_pgdata:/var/lib/postgresql/data
+
+volumes:
+  nyx_pgdata:

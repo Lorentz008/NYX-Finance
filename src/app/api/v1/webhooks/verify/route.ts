@@ -1,0 +1,45 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { verifyWebhookSignature } from "@/lib/crypto";
+import { handleApiError } from "@/lib/api-utils";
+import { requireTenantContext } from "@/lib/rbac";
+import { prisma } from "@/lib/prisma";
+
+const verifySchema = z.object({
+  webhookId: z.string().optional(),
+  payload: z.string().min(1),
+  signatureHeader: z.string().min(1),
+  secret: z.string().optional(),
+});
+
+export async function POST(req: NextRequest) {
+  try {
+    const ctx = await requireTenantContext(req, "developers:read");
+    const parsed = verifySchema.parse(await req.json());
+
+    let secret = parsed.secret;
+    if (!secret && parsed.webhookId) {
+      const wh = await prisma.webhook.findFirst({
+        where: { id: parsed.webhookId, organizationId: ctx.organization.id },
+      });
+      secret = wh?.signingSecret;
+    }
+
+    if (!secret) {
+      return NextResponse.json(
+        { verified: false, reason: "Missing signing secret or webhook endpoint." },
+        { status: 400 }
+      );
+    }
+
+    const verified = verifyWebhookSignature(
+      parsed.payload,
+      parsed.signatureHeader,
+      secret
+    );
+
+    return NextResponse.json({ verified });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

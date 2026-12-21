@@ -1,0 +1,406 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireTenantContext } from "@/lib/rbac";
+import { handleApiError } from "@/lib/api-utils";
+import { toCsv } from "@/lib/csv";
+import { formatMoney } from "@/lib/money";
+import {
+  computeFinancialIntelligence,
+  resolveFinOpsDateWindow,
+} from "@/lib/finance/intelligence";
+import { incrementUsageMetric } from "@/lib/billing/entitlements";
+
+export async function GET(req: NextRequest) {
+  try {
+    const ctx = await requireTenantContext(req, "reports:export");
+    const url = new URL(req.url);
+    const type = url.searchParams.get("type") || "transactions";
+    const format = url.searchParams.get("format") || "csv"; // "csv" | "excel"
+    const range = url.searchParams.get("range") || "all";
+    const startDateParam = url.searchParams.get("startDate");
+    const endDateParam = url.searchParams.get("endDate");
+    const providerParam = url.searchParams.get("provider");
+    const currencyParam = url.searchParams.get("currency");
+    const idsParam = url.searchParams.get("ids");
+    const ids = idsParam
+      ? idsParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    const orgId = ctx.organization.id;
+
+    let csv = "";
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    let baseName = `nyx-${type}-${dateStamp}`;
+
+    if (type === "transactions" || type === "failures") {
+      const payments = await prisma.payment.findMany({
+        where: {
+          organizationId: orgId,
+          ...(type === "failures" ? { status: "FAILED" } : {}),
+          ...(ids && ids.length > 0 ? { id: { in: ids } } : {}),
+        },
+        include: {
+          customer: { select: { name: true, email: true } },
+          order: { select: { receipt: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      csv = toCsv(
+        [
+          "Payment ID",
+          "Order Receipt",
+          "Customer Name",
+          "Customer Email",
+          "Amount",
+          "Currency",
+          "Status",
+          "Method",
+          "Fee",
+          "Tax",
+          "Refunded",
+          "Mode",
+          "Failure Reason",
+          "Created At",
+        ],
+        payments.map((p) => [
+          p.id,
+          p.order?.receipt ?? "",
+          p.customer?.name ?? "Guest",
+          p.customer?.email ?? "",
+          formatMoney(p.amountMinor, p.currency),
+          p.currency,
+          p.status,
+          p.method,
+          formatMoney(p.feeMinor, p.currency),
+          formatMoney(p.taxMinor, p.currency),
+          formatMoney(p.refundedMinor, p.currency),
+          p.isSimulated ? "TEST" : "LIVE",
+          p.failureReason ?? "",
+          p.createdAt.toISOString(),
+        ])
+      );
+    } else if (type === "settlements" || type === "settlement_reconciliation") {
+      const settlements = await prisma.settlement.findMany({
+        where: { organizationId: orgId },
+        include: {
+          payments: { select: { id: true, method: true, amountMinor: true, status: true } },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      csv = toCsv(
+        [
+          "Settlement ID",
+          "UTR",
+          "Provider Ref",
+          "Gross",
+          "Fees",
+          "Tax",
+          "Refund Deductions",
+          "Net Settled",
+          "Payments",
+          "Status",
+          "Expected Date",
+          "Actual Settled Date",
+          "Mode",
+        ],
+        settlements.map((s) => [
+          s.id,
+          s.utr ?? "",
+          s.providerSettlementRef ?? "",
+          formatMoney(s.grossMinor, s.currency),
+          formatMoney(s.feeMinor, s.currency),
+          formatMoney(s.taxMinor, s.currency),
+          formatMoney(s.refundDeductionsMinor, s.currency),
+          formatMoney(s.netMinor, s.currency),
+          s.paymentCount,
+          s.status,
+          s.expectedSettledAt?.toISOString() ?? "",
+          s.settledAt?.toISOString() ?? "",
+          s.isSimulated ? "TEST" : "LIVE",
+        ])
+      );
+    } else if (type === "refunds") {
+      const refunds = await prisma.refund.findMany({
+        where: { organizationId: orgId },
+        include: { payment: { select: { providerPaymentId: true, method: true } } },
+        orderBy: { createdAt: "desc" },
+      });
+      csv = toCsv(
+        ["Refund ID", "Payment ID", "Amount", "Currency", "Status", "Speed", "Reason", "Processed At"],
+        refunds.map((r) => [
+          r.id,
+          r.paymentId,
+          formatMoney(r.amountMinor, r.currency),
+          r.currency,
+          r.status,
+          r.speed,
+          r.reason ?? "",
+          r.processedAt?.toISOString() ?? "",
+        ])
+      );
+    } else if (type === "customers") {
+      const customers = await prisma.customer.findMany({
+        where: { organizationId: orgId, deletedAt: null },
+        include: {
+          payments: {
+            where: { status: { in: ["CAPTURED", "PARTIALLY_REFUNDED", "REFUNDED"] } },
+            select: { amountMinor: true },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      csv = toCsv(
+        ["Customer ID", "Name", "Email", "Phone", "Segment", "Total Transactions", "Total Spent", "Created At"],
+        customers.map((c) => {
+          const spent = c.payments.reduce((acc, p) => acc + p.amountMinor, 0);
+          return [
+            c.id,
+            c.name,
+            c.email,
+            c.phone ?? "",
+            c.segment,
+            c.payments.length,
+            formatMoney(spent, ctx.organization.currency),
+            c.createdAt.toISOString(),
+          ];
+        })
+      );
+    } else if (type === "payouts") {
+      const payouts = await prisma.payout.findMany({
+        where: { organizationId: orgId },
+        include: { beneficiary: true },
+        orderBy: { createdAt: "desc" },
+      });
+      csv = toCsv(
+        ["Payout ID", "Beneficiary", "Mode", "Amount", "Fee", "Status", "UTR", "Purpose", "Created At"],
+        payouts.map((p) => [
+          p.id,
+          p.beneficiary.name,
+          p.mode,
+          formatMoney(p.amountMinor, p.currency),
+          formatMoney(p.feeMinor, p.currency),
+          p.status,
+          p.utr ?? "",
+          p.purpose,
+          p.createdAt.toISOString(),
+        ])
+      );
+    } else if (type === "unified_payments") {
+      const window = resolveFinOpsDateWindow(range, startDateParam, endDateParam);
+      const txs = await prisma.externalTransaction.findMany({
+        where: {
+          organizationId: orgId,
+          ...(providerParam && providerParam !== "ALL"
+            ? { provider: providerParam as never }
+            : {}),
+          ...(currencyParam && currencyParam !== "ALL" ? { currency: currencyParam } : {}),
+          ...(window.startDate || window.endDate
+            ? {
+                transactionDate: {
+                  ...(window.startDate ? { gte: window.startDate } : {}),
+                  ...(window.endDate ? { lte: window.endDate } : {}),
+                },
+              }
+            : {}),
+        },
+        include: {
+          customer: { select: { name: true, email: true } },
+        },
+        orderBy: { transactionDate: "desc" },
+        take: 5000,
+      });
+      csv = toCsv(
+        [
+          "ID",
+          "Provider",
+          "External Payment ID",
+          "Type",
+          "Status",
+          "Method",
+          "Customer",
+          "Email",
+          "Gross Amount",
+          "Fee",
+          "Tax",
+          "Net Amount",
+          "Currency",
+          "Reconciliation Status",
+          "Simulated",
+          "Transaction Date",
+        ],
+        txs.map((t) => [
+          t.id,
+          t.provider,
+          t.externalPaymentId ?? t.externalTransactionId,
+          t.transactionType,
+          t.status,
+          t.paymentMethod ?? "",
+          t.customer?.name ?? "",
+          t.customer?.email ?? "",
+          formatMoney(t.grossAmountMinor, t.currency),
+          formatMoney(t.feeMinor, t.currency),
+          formatMoney(t.taxMinor, t.currency),
+          formatMoney(t.netAmountMinor, t.currency),
+          t.currency,
+          t.reconciliationStatus,
+          t.isSimulated ? "TEST" : "LIVE",
+          t.transactionDate.toISOString(),
+        ])
+      );
+    } else if (type === "invoices") {
+      const window = resolveFinOpsDateWindow(range, startDateParam, endDateParam);
+      const invoices = await prisma.invoice.findMany({
+        where: {
+          organizationId: orgId,
+          ...(currencyParam && currencyParam !== "ALL" ? { currency: currencyParam } : {}),
+          ...(window.startDate || window.endDate
+            ? {
+                issueDate: {
+                  ...(window.startDate ? { gte: window.startDate } : {}),
+                  ...(window.endDate ? { lte: window.endDate } : {}),
+                },
+              }
+            : {}),
+        },
+        include: {
+          customer: { select: { name: true, email: true } },
+        },
+        orderBy: { issueDate: "desc" },
+        take: 5000,
+      });
+      csv = toCsv(
+        [
+          "Invoice Number",
+          "Status",
+          "Customer",
+          "Email",
+          "Issue Date",
+          "Due Date",
+          "Subtotal",
+          "Discount",
+          "Tax",
+          "Total Amount",
+          "Amount Paid",
+          "Balance Due",
+          "Currency",
+        ],
+        invoices.map((inv) => [
+          inv.invoiceNumber,
+          inv.invoiceStatus,
+          inv.customer?.name ?? "",
+          inv.customer?.email ?? "",
+          inv.issueDate.toISOString().slice(0, 10),
+          inv.dueAt ? inv.dueAt.toISOString().slice(0, 10) : "",
+          formatMoney(inv.subtotalMinor, inv.currency),
+          formatMoney(inv.discountMinor, inv.currency),
+          formatMoney(inv.taxMinor, inv.currency),
+          formatMoney(inv.amountMinor, inv.currency),
+          formatMoney(inv.amountPaidMinor, inv.currency),
+          formatMoney(Math.max(0, inv.amountMinor - inv.amountPaidMinor), inv.currency),
+          inv.currency,
+        ])
+      );
+    } else if (type === "expenses") {
+      const window = resolveFinOpsDateWindow(range, startDateParam, endDateParam);
+      const expenses = await prisma.expense.findMany({
+        where: {
+          organizationId: orgId,
+          ...(currencyParam && currencyParam !== "ALL" ? { currency: currencyParam } : {}),
+          ...(window.startDate || window.endDate
+            ? {
+                expenseDate: {
+                  ...(window.startDate ? { gte: window.startDate } : {}),
+                  ...(window.endDate ? { lte: window.endDate } : {}),
+                },
+              }
+            : {}),
+        },
+        orderBy: { expenseDate: "desc" },
+        take: 5000,
+      });
+      csv = toCsv(
+        [
+          "Expense ID",
+          "Vendor",
+          "Category",
+          "Source",
+          "Recurring",
+          "Amount",
+          "Tax",
+          "Currency",
+          "Expense Date",
+          "Description",
+        ],
+        expenses.map((e) => [
+          e.id,
+          e.vendor,
+          e.category,
+          e.sourceType,
+          e.isRecurring ? e.recurringInterval || "YES" : "NO",
+          formatMoney(e.amountMinor, e.currency),
+          formatMoney(e.taxMinor, e.currency),
+          e.currency,
+          e.expenseDate.toISOString().slice(0, 10),
+          e.description ?? "",
+        ])
+      );
+    } else if (type === "profit_and_cashflow") {
+      const intel = await computeFinancialIntelligence({
+        organizationId: orgId,
+        defaultCurrency: ctx.organization.currency,
+        range,
+        startDate: startDateParam,
+        endDate: endDateParam,
+        provider: providerParam,
+        currency: currencyParam,
+      });
+      const c = intel.targetCurrency;
+      const s = intel.summary;
+      const rows: Array<(string | number)[]> = [
+        ["SUMMARY", "Total Collected (Gross Payments)", formatMoney(s.totalCollectedMinor, c), c],
+        ["SUMMARY", "Recognized Revenue (Invoiced + Non-Invoice - Refunds)", formatMoney(s.grossRevenueMinor, c), c],
+        ["SUMMARY", "Refunds", formatMoney(s.refundsMinor, c), c],
+        ["SUMMARY", "Processing Fees", formatMoney(s.processingFeesMinor, c), c],
+        ["SUMMARY", "Net Collected (Collected - Refunds - Fees)", formatMoney(s.netCollectedMinor, c), c],
+        ["SUMMARY", "Settled by Providers", formatMoney(s.settledAmountMinor, c), c],
+        ["SUMMARY", "Bank-Verified Settlements", formatMoney(s.bankVerifiedAmountMinor, c), c],
+        ["SUMMARY", "Pending Provider Settlements", formatMoney(s.pendingSettlementMinor, c), c],
+        ["SUMMARY", "Outstanding Invoices", formatMoney(s.outstandingInvoicesMinor, c), c],
+        ["SUMMARY", "Recorded Expenses (Manual & CSV)", formatMoney(s.recordedExpensesMinor, c), c],
+        ["SUMMARY", "Estimated Operating Profit (Net Collected - Recorded Expenses)", formatMoney(s.estimatedOperatingProfitMinor, c), c],
+        ...intel.timeSeries.map((pt) => [
+          `DAILY (${pt.label})`,
+          `Collected=${formatMoney(pt.collectedMinor, c)} | Refunds=${formatMoney(pt.refundsMinor, c)} | Fees=${formatMoney(pt.feesMinor, c)} | Settled=${formatMoney(pt.settledMinor, c)} | Expenses=${formatMoney(pt.expensesMinor, c)}`,
+          formatMoney(pt.collectedMinor - pt.refundsMinor - pt.feesMinor - pt.expensesMinor, c),
+          c,
+        ]),
+      ];
+      csv = toCsv(["Section", "Metric / Breakdown", "Amount", "Currency"], rows);
+    } else {
+      baseName = "nyx-report";
+      csv = toCsv(["Message"], [["Unsupported report type"]]);
+    }
+
+    // UTF-8 BOM makes Excel parse currency symbols (₹, €, £) cleanly without garbling
+    const payload = format === "excel" ? `\uFEFF${csv}` : csv;
+    const filename = format === "excel" ? `${baseName}-excel.csv` : `${baseName}.csv`;
+
+    await incrementUsageMetric(orgId, "csv_exports");
+
+    return new NextResponse(payload, {
+      status: 200,
+      headers: {
+        "Content-Type":
+          format === "excel"
+            ? "application/vnd.ms-excel; charset=utf-8"
+            : "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+      },
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
