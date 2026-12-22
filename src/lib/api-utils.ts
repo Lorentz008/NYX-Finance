@@ -3,12 +3,35 @@ import { ZodError } from "zod";
 import { HttpError } from "@/lib/rbac";
 import { logStructured } from "@/lib/audit";
 
+function firstIpFromHeaderValue(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const candidate = value.split(",")[0]?.trim();
+  return candidate && candidate.length > 0 && candidate.length <= 64 ? candidate : null;
+}
+
+export function getClientIpFromHeaders(
+  headers?: Headers | Record<string, string | string[] | undefined> | null
+): string {
+  if (!headers) return "127.0.0.1";
+  const readHeader = (name: string): string | null => {
+    if (typeof (headers as Headers).get === "function") {
+      return (headers as Headers).get(name);
+    }
+    const raw = (headers as Record<string, string | string[] | undefined>)[name];
+    return Array.isArray(raw) ? raw[0] ?? null : raw ?? null;
+  };
+
+  return (
+    firstIpFromHeaderValue(readHeader("x-vercel-forwarded-for")) ||
+    firstIpFromHeaderValue(readHeader("cf-connecting-ip")) ||
+    firstIpFromHeaderValue(readHeader("x-real-ip")) ||
+    firstIpFromHeaderValue(readHeader("x-forwarded-for")) ||
+    "127.0.0.1"
+  );
+}
+
 export function getClientIp(req: NextRequest | Request): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0]?.trim() || "127.0.0.1";
-  }
-  return req.headers.get("x-real-ip") || "127.0.0.1";
+  return getClientIpFromHeaders(req.headers);
 }
 
 export function handleApiError(err: unknown) {

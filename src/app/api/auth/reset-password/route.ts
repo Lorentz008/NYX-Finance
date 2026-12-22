@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { sha256Hex } from "@/lib/crypto";
 import { HttpError } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 const resetSchema = z.object({
   token: z.string().min(10),
@@ -15,8 +15,8 @@ const resetSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`reset-pw:${ip}`, 10, 15 * 60_000);
-    if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
+    const rl = await enforceRateLimitPolicy("auth_reset_password_ip", ip);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const parsed = resetSchema.parse(await req.json());
     const tokenHash = sha256Hex(parsed.token);

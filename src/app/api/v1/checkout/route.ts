@@ -5,6 +5,7 @@ import { currencyCodeSchema } from "@nyx/validation";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { generateShortCode } from "@/lib/crypto";
 import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
 import { recordAuditLog } from "@/lib/audit";
@@ -44,6 +45,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "payments:write");
+    const rl = await enforceRateLimitPolicy("checkout_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const parsed = createCheckoutSchema.parse(await req.json());
     const currency = parsed.currency || ctx.organization.currency;
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";

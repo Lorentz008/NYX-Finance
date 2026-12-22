@@ -5,6 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { verifyRazorpayWebhookSignature } from "@/lib/payment-engine/razorpay-provider";
 import { logStructured } from "@/lib/audit";
 import { dispatchWebhookEvent } from "@/lib/payment-engine/webhooks";
+import { getClientIp } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 interface RazorpayWebhookPayload {
   event: string;
@@ -32,6 +34,9 @@ interface RazorpayWebhookPayload {
 }
 
 export async function POST(req: NextRequest) {
+  const ipRl = await enforceRateLimitPolicy("webhook_inbound_ip", getClientIp(req));
+  if (!ipRl.allowed) return rateLimitExceededResponse(ipRl);
+
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!webhookSecret) {
     return NextResponse.json(

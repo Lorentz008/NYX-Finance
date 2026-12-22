@@ -5,12 +5,15 @@ import { prisma } from "@/lib/prisma";
 import { sha256Hex } from "@/lib/crypto";
 import { getAuthSession } from "@/lib/auth";
 import { HttpError } from "@/lib/rbac";
-import { handleApiError } from "@/lib/api-utils";
+import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { sendTransactionalEmail } from "@/lib/email";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
   try {
+    const ipLimit = await enforceRateLimitPolicy("auth_verify_token_ip", getClientIp(req));
+    if (!ipLimit.allowed) return rateLimitExceededResponse(ipLimit);
+
     const { token } = z.object({ token: z.string().min(10) }).parse(await req.json());
     const tokenHash = sha256Hex(token);
 
@@ -51,8 +54,8 @@ export async function PUT() {
       throw new HttpError(401, "UNAUTHORIZED", "Authentication required.");
     }
     const email = session.user.email.toLowerCase();
-    const rl = checkRateLimit(`verify-resend:${email}`, 3, 15 * 60_000);
-    if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
+    const rl = await enforceRateLimitPolicy("auth_verify_resend_email", email);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const rawToken = crypto.randomBytes(32).toString("hex");
     await prisma.verificationToken.create({

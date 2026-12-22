@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
 import {
   upsertExternalPayout,
@@ -15,6 +16,9 @@ export async function POST(
 ) {
   try {
     const ctx = await requireTenantContext(req, "integrations:write");
+    const rl = await enforceRateLimitPolicy("integrations_sync_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const { id } = await context.params;
     const { connection, adapter } = await loadTenantConnectionAdapter(
       ctx.organization.id,

@@ -5,6 +5,8 @@ import { decryptString } from "@/lib/security/encryption";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/stripe/adapter";
 import { upsertExternalTransaction } from "@/lib/payments/unified-sync";
 import { logStructured } from "@/lib/audit";
+import { getClientIp } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 interface StripeEventPayload {
   id: string;
@@ -31,6 +33,11 @@ export async function POST(
   context: { params: Promise<{ connectionId: string }> }
 ) {
   const { connectionId } = await context.params;
+  const ipRl = await enforceRateLimitPolicy("webhook_inbound_ip", getClientIp(req));
+  if (!ipRl.allowed) return rateLimitExceededResponse(ipRl);
+  const connRl = await enforceRateLimitPolicy("webhook_inbound_conn", connectionId);
+  if (!connRl.allowed) return rateLimitExceededResponse(connRl);
+
   const connection = await prisma.providerConnection.findFirst({
     where: { id: connectionId, provider: "STRIPE" },
   });

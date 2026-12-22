@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { processPaymentLinkAttempt } from "@/lib/payments/payment-link-checkout";
 
 const payLinkSchema = z.object({
@@ -22,10 +22,13 @@ const payLinkSchema = z.object({
 });
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ shortCode: string }> }
 ) {
   try {
+    const viewRl = await enforceRateLimitPolicy("public_paylink_view_ip", getClientIp(req));
+    if (!viewRl.allowed) return rateLimitExceededResponse(viewRl);
+
     const { shortCode } = await context.params;
     const link = await prisma.paymentLink.findUnique({
       where: { shortCode },
@@ -81,8 +84,8 @@ export async function POST(
 ) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`paylink:${ip}`, 30, 60_000);
-    if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
+    const rl = await enforceRateLimitPolicy("public_paylink_pay_ip", ip);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const { shortCode } = await context.params;
     const parsed = payLinkSchema.parse(await req.json());

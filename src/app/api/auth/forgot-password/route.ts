@@ -4,14 +4,14 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { sha256Hex } from "@/lib/crypto";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { sendTransactionalEmail } from "@/lib/email";
 
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`forgot-pw:${ip}`, 5, 15 * 60_000);
-    if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
+    const rl = await enforceRateLimitPolicy("auth_forgot_password_ip", ip);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const { email } = z.object({ email: z.string().email() }).parse(await req.json());
     const normalized = email.trim().toLowerCase();

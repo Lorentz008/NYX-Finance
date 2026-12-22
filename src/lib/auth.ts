@@ -4,7 +4,8 @@ import GoogleProvider from "next-auth/providers/google";
 import bcrypt from "bcryptjs";
 import { getServerSession } from "next-auth";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy } from "@/lib/rate-limit";
+import { getClientIpFromHeaders } from "@/lib/api-utils";
 import { logStructured } from "@/lib/audit";
 
 export async function activatePendingInvites(userId: string, email: string) {
@@ -42,17 +43,18 @@ const providers: NextAuthOptions["providers"] = [
       }
 
       // Brute-force protection per email and IP
-      const forwarded = req?.headers?.["x-forwarded-for"];
-      const ip =
-        typeof forwarded === "string"
-          ? forwarded.split(",")[0]?.trim() || "127.0.0.1"
-          : "127.0.0.1";
+      const ip = getClientIpFromHeaders(req?.headers);
 
-      const emailLimit = checkRateLimit(`login:email:${email}`, 10, 15 * 60_000);
-      const ipLimit = checkRateLimit(`login:ip:${ip}`, 30, 15 * 60_000);
+      const [emailLimit, ipLimit] = await Promise.all([
+        enforceRateLimitPolicy("auth_login_email", email),
+        enforceRateLimitPolicy("auth_login_ip", ip),
+      ]);
 
       if (!emailLimit.allowed || !ipLimit.allowed) {
-        logStructured("warn", "login_rate_limited", { email, ip });
+        if (emailLimit.backendUnavailable || ipLimit.backendUnavailable) {
+          throw new Error("RATE_LIMIT_UNAVAILABLE");
+        }
+        logStructured("warn", "login_rate_limited", { ip });
         throw new Error("TOO_MANY_ATTEMPTS");
       }
 

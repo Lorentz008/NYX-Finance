@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
 
 const ALLOWED_MIME = new Set([
@@ -27,6 +28,9 @@ export async function POST(
 ) {
   try {
     const ctx = await requireTenantContext(req, "expenses:write");
+    const rl = await enforceRateLimitPolicy("uploads_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const { id } = await context.params;
 
     const expense = await prisma.expense.findFirst({

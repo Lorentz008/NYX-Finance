@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { generateWebhookSecret } from "@/lib/crypto";
 import { recordAuditLog } from "@/lib/audit";
 import { encryptWebhookSecretForStorage } from "@/lib/payment-engine/webhook-secrets";
@@ -12,6 +13,9 @@ export async function POST(
 ) {
   try {
     const ctx = await requireTenantContext(req, "developers:write");
+    const rl = await enforceRateLimitPolicy("webhooks_manage_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const { id } = await context.params;
 
     const existing = await prisma.webhook.findFirst({

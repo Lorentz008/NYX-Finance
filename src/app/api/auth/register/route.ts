@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { provisionDemoOrganization } from "@/lib/demo-seed";
 import { sha256Hex } from "@/lib/crypto";
@@ -24,8 +24,8 @@ const registerSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`register:${ip}`, 10, 60_000);
-    if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
+    const rl = await enforceRateLimitPolicy("auth_register_ip", ip);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const body = await req.json();
     const parsed = registerSchema.parse(body);

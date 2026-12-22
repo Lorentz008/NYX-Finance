@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyWebhookSignature } from "@/lib/crypto";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { requireTenantContext } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { resolveWebhookSigningSecret } from "@/lib/payment-engine/webhook-secrets";
@@ -16,6 +17,9 @@ const verifySchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "developers:read");
+    const rl = await enforceRateLimitPolicy("webhooks_verify_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const parsed = verifySchema.parse(await req.json());
 
     let secret = parsed.secret;

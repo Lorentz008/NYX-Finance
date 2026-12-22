@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { logStructured } from "@/lib/audit";
 
@@ -15,8 +15,8 @@ const contactSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const rl = checkRateLimit(`contact:${ip}`, 8, 60_000);
-    if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
+    const rl = await enforceRateLimitPolicy("public_contact_ip", ip);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const parsed = contactSchema.parse(await req.json());
     const ticketId = `NYX-INQ-${Date.now().toString(36).toUpperCase()}`;

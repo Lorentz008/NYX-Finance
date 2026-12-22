@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { changeOrganizationPlan } from "@/lib/billing/entitlements";
 import { verifyStripeBillingSignature } from "@/lib/billing/stripe-billing";
 import { recordAuditLog } from "@/lib/audit";
+import { getClientIp } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 function mapStripeStatus(status?: string): SubscriptionStatus {
   const s = (status || "").toLowerCase();
@@ -20,6 +22,9 @@ function normalizeTier(tier?: string): PlanTier {
 }
 
 export async function POST(req: NextRequest) {
+  const ipRl = await enforceRateLimitPolicy("webhook_inbound_ip", getClientIp(req));
+  if (!ipRl.allowed) return rateLimitExceededResponse(ipRl);
+
   const secret = process.env.STRIPE_BILLING_WEBHOOK_SECRET?.trim();
   if (!secret) {
     return NextResponse.json(

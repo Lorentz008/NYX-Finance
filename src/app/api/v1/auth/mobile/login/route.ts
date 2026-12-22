@@ -4,7 +4,7 @@ import { mobileLoginSchema } from "@nyx/validation";
 import { prisma } from "@/lib/prisma";
 import { activatePendingInvites } from "@/lib/auth";
 import { issueMobileSession } from "@/lib/auth-mobile";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { HttpError } from "@/lib/rbac";
 import { recordAuditLog } from "@/lib/audit";
@@ -12,14 +12,15 @@ import { recordAuditLog } from "@/lib/audit";
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
+    const ipLimit = await enforceRateLimitPolicy("auth_mobile_login_ip", ip);
+    if (!ipLimit.allowed) return rateLimitExceededResponse(ipLimit);
+
     const body = await req.json();
     const parsed = mobileLoginSchema.parse(body);
     const email = parsed.email.toLowerCase();
 
-    const emailLimit = checkRateLimit(`mobile-login:email:${email}`, 10, 15 * 60_000);
-    const ipLimit = checkRateLimit(`mobile-login:ip:${ip}`, 30, 15 * 60_000);
-    if (!emailLimit.allowed) return rateLimitExceededResponse(emailLimit.resetAt);
-    if (!ipLimit.allowed) return rateLimitExceededResponse(ipLimit.resetAt);
+    const emailLimit = await enforceRateLimitPolicy("auth_mobile_login_email", email);
+    if (!emailLimit.allowed) return rateLimitExceededResponse(emailLimit);
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user || !user.passwordHash) {

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { checkIdempotency, saveIdempotency } from "@/lib/idempotency";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { createOrderAndPayment } from "@/lib/payment-engine/service";
 import { recordApiRequestLog } from "@/lib/audit";
 
@@ -145,8 +145,8 @@ export async function POST(req: NextRequest) {
   const start = Date.now();
   try {
     const ctx = await requireTenantContext(req, "payments:write");
-    const rl = checkRateLimit(`payments:${ctx.organization.id}`, 120, 60_000);
-    if (!rl.allowed) return rateLimitExceededResponse(rl.resetAt);
+    const rl = await enforceRateLimitPolicy("payments_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const body = await req.json();
     const idempotencyKey = req.headers.get("idempotency-key");

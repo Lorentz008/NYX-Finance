@@ -4,6 +4,7 @@ import { currencyCodeSchema } from "@nyx/validation";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { generateShortCode } from "@/lib/crypto";
 import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
 import { recordAuditLog } from "@/lib/audit";
@@ -48,6 +49,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "payments:write");
+    const rl = await enforceRateLimitPolicy("payment_links_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const parsed = createLinkSchema.parse(await req.json());
     const currency = parsed.currency || ctx.organization.currency;
 
