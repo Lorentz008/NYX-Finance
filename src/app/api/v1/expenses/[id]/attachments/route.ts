@@ -1,12 +1,11 @@
 import crypto from "crypto";
-import fs from "fs/promises";
-import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
+import { getStorageProvider, generateStorageKey } from "@/lib/storage";
 
 const ALLOWED_MIME = new Set([
   "image/png",
@@ -16,10 +15,17 @@ const ALLOWED_MIME = new Set([
 ]);
 const MAX_RECEIPT_BYTES = 2 * 1024 * 1024;
 
-function getUploadRoot(): string {
-  return process.env.VERCEL
-    ? "/tmp/nyx-uploads"
-    : path.join(process.cwd(), ".nyx-uploads");
+function getSafeExt(mimeType: string): string {
+  switch (mimeType) {
+    case "application/pdf":
+      return "pdf";
+    case "image/png":
+      return "png";
+    case "image/webp":
+      return "webp";
+    default:
+      return "jpg";
+  }
 }
 
 export async function POST(
@@ -56,20 +62,10 @@ export async function POST(
       throw new HttpError(400, "INVALID_FILE_SIZE", "Receipt must be between 1 byte and 2 MB.");
     }
 
-    const safeExt =
-      file.type === "application/pdf"
-        ? "pdf"
-        : file.type === "image/png"
-          ? "png"
-          : file.type === "image/webp"
-            ? "webp"
-            : "jpg";
-    const key = `${ctx.organization.id}/${expense.id}_${crypto.randomBytes(8).toString("hex")}.${safeExt}`;
-    const fullPath = path.join(getUploadRoot(), key);
-    await fs.mkdir(path.dirname(fullPath), { recursive: true });
-    const bytes = Buffer.from(await file.arrayBuffer());
-    await fs.writeFile(fullPath, bytes);
+    const safeExt = getSafeExt(file.type);
+    const storageProvider = getStorageProvider();
 
+    // Create attachment record first to get the ID for storage key
     const attachment = await prisma.expenseAttachment.create({
       data: {
         organizationId: ctx.organization.id,
@@ -77,8 +73,24 @@ export async function POST(
         fileName: file.name.slice(0, 120),
         mimeType: file.type,
         fileSize: file.size,
-        storageKey: key,
+        storageKey: "", // Will be updated after upload
       },
+    });
+
+    const storageKey = generateStorageKey(ctx.organization.id, expense.id, attachment.id, safeExt);
+    const bytes = Buffer.from(await file.arrayBuffer());
+
+    await storageProvider.upload({
+      key: storageKey,
+      contentType: file.type,
+      contentLength: bytes.length,
+      body: bytes,
+    });
+
+    // Update attachment with the actual storage key
+    const updatedAttachment = await prisma.expenseAttachment.update({
+      where: { id: attachment.id },
+      data: { storageKey },
     });
 
     await recordAuditLog({
@@ -87,11 +99,11 @@ export async function POST(
       actorEmail: ctx.userEmail,
       action: "expense.receipt_attached",
       resourceType: "ExpenseAttachment",
-      resourceId: attachment.id,
+      resourceId: updatedAttachment.id,
       ipAddress: getClientIp(req),
     });
 
-    return NextResponse.json({ attachment }, { status: 201 });
+    return NextResponse.json({ attachment: updatedAttachment }, { status: 201 });
   } catch (err) {
     return handleApiError(err);
   }
