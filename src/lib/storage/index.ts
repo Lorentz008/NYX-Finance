@@ -27,11 +27,11 @@ export function getStorageProvider(): StorageProvider {
   }
 
   if (endpoint?.includes("r2.cloudflarestorage.com")) {
-    _provider = new R2StorageProvider({ endpoint, bucket, accessKey, secretKey, region });
+    _provider = new R2StorageProvider({ endpoint: endpoint!, bucket: bucket!, accessKey: accessKey!, secretKey: secretKey!, region });
   } else if (endpoint?.includes("s3.") || endpoint?.includes("amazonaws.com")) {
-    _provider = new S3StorageProvider({ endpoint, bucket, accessKey, secretKey, region });
+    _provider = new S3StorageProvider({ endpoint: endpoint!, bucket: bucket!, accessKey: accessKey!, secretKey: secretKey!, region });
   } else if (endpoint?.includes("supabase.co") || endpoint?.includes("supabase.in")) {
-    _provider = new SupabaseStorageProvider({ url: endpoint, bucket, accessKey, secretKey });
+    _provider = new SupabaseStorageProvider({ url: endpoint!, bucket: bucket!, accessKey: accessKey!, secretKey: secretKey! });
   } else if (!isProduction) {
     _provider = new LocalStorageProvider();
   } else {
@@ -51,7 +51,7 @@ export function resetStorageProvider() {
   _provider = null;
 }
 
-export { StorageProvider, UploadOptions, DownloadResult, PresignedUploadOptions } from "./types";
+export type { StorageProvider, UploadOptions, DownloadResult, PresignedUploadOptions } from "./types";
 export { LocalStorageProvider } from "./providers/local";
 export { R2StorageProvider, type R2Config } from "./providers/r2";
 export { S3StorageProvider, type S3Config } from "./providers/s3";

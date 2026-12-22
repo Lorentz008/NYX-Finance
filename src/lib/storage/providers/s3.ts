@@ -94,8 +94,9 @@ export class S3StorageProvider implements StorageProvider {
         contentLength: headResponse.ContentLength,
         metadata: getResponse.Metadata,
       };
-    } catch (err: any) {
-      if (err.name === "NotFound" || err.$metadata?.httpStatusCode === 404) {
+    } catch (err: unknown) {
+      const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (e.name === "NotFound" || e.$metadata?.httpStatusCode === 404) {
         return null;
       }
       throw err;
@@ -126,8 +127,9 @@ export class S3StorageProvider implements StorageProvider {
         Key: ".health-check",
       }));
       return true;
-    } catch (err: any) {
-      if (err.name === "NotFound" || err.$metadata?.httpStatusCode === 404) {
+    } catch (err: unknown) {
+      const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (e.name === "NotFound" || e.$metadata?.httpStatusCode === 404) {
         return true;
       }
       return false;

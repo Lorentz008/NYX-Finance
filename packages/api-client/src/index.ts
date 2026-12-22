@@ -1,4 +1,4 @@
-import type { ApiErrorEnvelope, MobileAuthSessionDto } from "@nyx/shared-types";
+import type { ApiErrorEnvelope, MobileAuthSessionDto, IntelligenceApiResult, OverviewApiResult } from "@nyx/shared-types";
 
 export class NyxApiError extends Error {
   readonly status: number;
@@ -92,7 +92,7 @@ export function createNyxApiClient(options: NyxClientOptions) {
       });
     },
     getOverview(range: string = "30d") {
-      return request<Record<string, unknown>>(
+      return request<OverviewApiResult>(
         `/api/v1/analytics/overview?range=${encodeURIComponent(range)}`
       );
     },
@@ -106,7 +106,7 @@ export function createNyxApiClient(options: NyxClientOptions) {
       if (params.provider && params.provider !== "ALL") qs.set("provider", params.provider);
       if (params.currency && params.currency !== "ALL") qs.set("currency", params.currency);
       const q = qs.toString();
-      return request<Record<string, unknown>>(
+      return request<IntelligenceApiResult>(
         `/api/v1/analytics/intelligence${q ? `?${q}` : ""}`
       );
     },

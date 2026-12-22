@@ -45,7 +45,7 @@ describe("SupabaseStorageProvider", () => {
           "Content-Type": "text/plain",
           "x-upsert": "true",
         }),
-        body: expect.any(Buffer),
+        body: expect.any(Uint8Array),
       })
     );
   });

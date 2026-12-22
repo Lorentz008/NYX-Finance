@@ -123,4 +123,35 @@ export interface PaginatedResponse<T> {
   hasMore: boolean;
 }
 
+export interface IntelligenceApiResult {
+  targetCurrency: string;
+  hasMixedCurrencies: boolean;
+  summary: {
+    totalCollectedMinor: number;
+    netCollectedMinor: number;
+    grossRevenueMinor: number;
+    settledAmountMinor: number;
+    bankVerifiedAmountMinor: number;
+    pendingSettlementMinor: number;
+    outstandingInvoicesMinor: number;
+    recordedExpensesMinor: number;
+    estimatedOperatingProfitMinor: number;
+    successfulCount: number;
+    successRate: number;
+    unreconciledCount: number;
+    discrepanciesCount: number;
+  };
+}
+
+export interface OverviewApiResult {
+  recentTransactions?: Array<{
+    id: string;
+    amountMinor: number;
+    currency: string;
+    status: string;
+    method: string;
+    customer: { name: string } | null;
+  }>;
+}
+
 export * from "./plans";

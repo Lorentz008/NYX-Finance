@@ -100,7 +100,7 @@ export class SupabaseStorageProvider implements StorageProvider {
       }
     }
 
-    await this.request("POST", `/object/${this.bucket}/${options.key}`, body, metadataHeaders);
+    await this.request("POST", `/object/${this.bucket}/${options.key}`, new Uint8Array(body), metadataHeaders);
 
     return options.key;
   }
@@ -132,8 +132,9 @@ export class SupabaseStorageProvider implements StorageProvider {
         contentLength: parseInt(contentLength, 10),
         metadata,
       };
-    } catch (err: any) {
-      if (err.message.includes("404")) {
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      if (e.message?.includes("404")) {
         return null;
       }
       throw err;

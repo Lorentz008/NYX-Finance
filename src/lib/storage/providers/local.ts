@@ -81,8 +81,8 @@ export class LocalStorageProvider implements StorageProvider {
         contentType: "application/octet-stream",
         contentLength: stat.size,
       };
-    } catch (err: any) {
-      if (err.code === "ENOENT") return null;
+    } catch (err: unknown) {
+      if (err instanceof Error && "code" in err && err.code === "ENOENT") return null;
       throw err;
     }
   }
@@ -92,8 +92,8 @@ export class LocalStorageProvider implements StorageProvider {
     try {
       await fs.unlink(fullPath);
       await this.cleanupEmptyDirs(path.dirname(fullPath));
-    } catch (err: any) {
-      if (err.code !== "ENOENT") throw err;
+    } catch (err: unknown) {
+      if (err instanceof Error && "code" in err && err.code !== "ENOENT") throw err;
     }
   }
 

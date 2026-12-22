@@ -48,10 +48,13 @@ describe("R2StorageProvider", () => {
     });
 
     expect(mockSend).toHaveBeenCalled();
-    const call = mockSend.mock.calls[0][0];
-    expect(call.input.Bucket).toBe("test-bucket");
-    expect(call.input.Key).toBe("test.txt");
-    expect(call.input.ContentType).toBe("text/plain");
+    const call = mockSend.mock.calls[0]?.[0];
+    expect(call).toBeDefined();
+    if (call) {
+      expect(call.input.Bucket).toBe("test-bucket");
+      expect(call.input.Key).toBe("test.txt");
+      expect(call.input.ContentType).toBe("text/plain");
+    }
   });
 
   it("should download a file", async () => {
@@ -84,9 +87,12 @@ describe("R2StorageProvider", () => {
     await provider.delete("test.txt");
 
     expect(mockSend).toHaveBeenCalled();
-    const call = mockSend.mock.calls[0][0];
-    expect(call.input.Bucket).toBe("test-bucket");
-    expect(call.input.Key).toBe("test.txt");
+    const call = mockSend.mock.calls[0]?.[0];
+    expect(call).toBeDefined();
+    if (call) {
+      expect(call.input.Bucket).toBe("test-bucket");
+      expect(call.input.Key).toBe("test.txt");
+    }
   });
 
   it("should generate presigned upload URL", async () => {
