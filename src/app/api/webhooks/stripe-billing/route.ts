@@ -4,7 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { changeOrganizationPlan } from "@/lib/billing/entitlements";
 import { verifyStripeBillingSignature } from "@/lib/billing/stripe-billing";
 import { recordAuditLog } from "@/lib/audit";
-import { getClientIp } from "@/lib/api-utils";
+import {
+  getClientIp,
+  handleApiError,
+  isPrismaUniqueConstraintError,
+  readRawBodyWithLimit,
+} from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 function mapStripeStatus(status?: string): SubscriptionStatus {
@@ -33,7 +38,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rawBody = await req.text();
+  let rawBody: string;
+  try {
+    rawBody = await readRawBodyWithLimit(req);
+  } catch (err) {
+    return handleApiError(err);
+  }
+
   const sig = req.headers.get("stripe-signature");
   if (!verifyStripeBillingSignature(rawBody, sig, secret)) {
     return NextResponse.json(
@@ -82,15 +93,22 @@ export async function POST(req: NextRequest) {
   const obj = event.data?.object;
   const orgId = obj?.metadata?.organizationId;
 
-  await prisma.incomingProviderEvent.create({
-    data: {
-      organizationId: orgId || null,
-      provider: "stripe_billing",
-      externalEventId: event.id,
-      eventType: event.type,
-      payload: JSON.parse(rawBody),
-    },
-  });
+  try {
+    await prisma.incomingProviderEvent.create({
+      data: {
+        organizationId: orgId || null,
+        provider: "stripe_billing",
+        externalEventId: event.id,
+        eventType: event.type,
+        payload: JSON.parse(rawBody),
+      },
+    });
+  } catch (err) {
+    if (isPrismaUniqueConstraintError(err)) {
+      return NextResponse.json({ received: true, deduplicated: true });
+    }
+    throw err;
+  }
 
   if (orgId) {
     const targetTier = normalizeTier(obj?.metadata?.targetTier);

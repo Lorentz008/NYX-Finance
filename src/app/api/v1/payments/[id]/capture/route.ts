@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { capturePaymentById } from "@/lib/payment-engine/service";
 
 export async function POST(
@@ -9,6 +10,9 @@ export async function POST(
 ) {
   try {
     const ctx = await requireTenantContext(req, "payments:write");
+    const rl = await enforceRateLimitPolicy("payments_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const { id } = await context.params;
     const payment = await capturePaymentById({
       organizationId: ctx.organization.id,

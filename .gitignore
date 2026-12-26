@@ -38,3 +38,4 @@ apps/mobile/android/
 .nyx-uploads
 *.log
 .DS_Store
+.vercel

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
 
 const beneficiarySchema = z.object({
@@ -42,6 +43,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "payouts:write");
+    const rl = await enforceRateLimitPolicy("payouts_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const parsed = beneficiarySchema.parse(await req.json());
 
     const beneficiary = await prisma.beneficiary.create({

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthSession } from "@/lib/auth";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { provisionDemoOrganization } from "@/lib/demo-seed";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -69,6 +70,9 @@ export async function POST(req: NextRequest) {
     if (!session?.user?.id || !session.user.email) {
       throw new HttpError(401, "UNAUTHORIZED", "Authentication required.");
     }
+
+    const rl = await enforceRateLimitPolicy("org_create_user", session.user.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
 
     const body = await req.json();
     const parsed = createOrgSchema.parse(body);

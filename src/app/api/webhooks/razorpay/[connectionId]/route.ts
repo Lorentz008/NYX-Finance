@@ -6,7 +6,12 @@ import { decryptString } from "@/lib/security/encryption";
 import { verifyRazorpayWebhookSignature } from "@/lib/payment-engine/razorpay-provider";
 import { upsertExternalTransaction } from "@/lib/payments/unified-sync";
 import { logStructured } from "@/lib/audit";
-import { getClientIp } from "@/lib/api-utils";
+import {
+  getClientIp,
+  handleApiError,
+  isPrismaUniqueConstraintError,
+  readRawBodyWithLimit,
+} from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 interface RazorpayTenantPayload {
@@ -86,7 +91,13 @@ export async function POST(
     );
   }
 
-  const rawBody = await req.text();
+  let rawBody: string;
+  try {
+    rawBody = await readRawBodyWithLimit(req);
+  } catch (err) {
+    return handleApiError(err);
+  }
+
   const webhookSecret = decryptString(connection.webhookSecretEncrypted);
   const valid = verifyRazorpayWebhookSignature({
     rawBody,
@@ -105,7 +116,16 @@ export async function POST(
     );
   }
 
-  const parsed = JSON.parse(rawBody) as RazorpayTenantPayload;
+  let parsed: RazorpayTenantPayload;
+  try {
+    parsed = JSON.parse(rawBody) as RazorpayTenantPayload;
+  } catch {
+    return NextResponse.json(
+      { error: { code: "INVALID_JSON", message: "Invalid webhook payload." } },
+      { status: 400 }
+    );
+  }
+
   const bodyDigest = crypto.createHash("sha256").update(rawBody).digest("hex").slice(0, 24);
   const baseEventId =
     req.headers.get("x-razorpay-event-id") ||
@@ -125,16 +145,23 @@ export async function POST(
     return NextResponse.json({ received: true, duplicate: true });
   }
 
-  await prisma.incomingProviderEvent.create({
-    data: {
-      organizationId: connection.organizationId,
-      providerConnectionId: connection.id,
-      provider: "razorpay",
-      externalEventId: scopedEventId,
-      eventType: parsed.event,
-      payload: parsed as unknown as Prisma.InputJsonValue,
-    },
-  });
+  try {
+    await prisma.incomingProviderEvent.create({
+      data: {
+        organizationId: connection.organizationId,
+        providerConnectionId: connection.id,
+        provider: "razorpay",
+        externalEventId: scopedEventId,
+        eventType: parsed.event,
+        payload: parsed as unknown as Prisma.InputJsonValue,
+      },
+    });
+  } catch (err) {
+    if (isPrismaUniqueConstraintError(err)) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+    throw err;
+  }
 
   const pay = parsed.payload?.payment?.entity;
   const linkEntity = parsed.payload?.payment_link?.entity;

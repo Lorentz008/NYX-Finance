@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { recordAuditLog } from "@/lib/audit";
 
 const recordPaymentSchema = z.object({
@@ -18,6 +19,9 @@ export async function POST(
 ) {
   try {
     const ctx = await requireTenantContext(req, "invoices:write");
+    const rl = await enforceRateLimitPolicy("invoices_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const { id } = await context.params;
     const parsed = recordPaymentSchema.parse(await req.json());
 

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { createOrderAndPayment } from "@/lib/payment-engine/service";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -50,6 +51,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "subscriptions:write");
+    const rl = await enforceRateLimitPolicy("payments_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const parsed = createSubSchema.parse(await req.json());
 
     const [plan, customer] = await Promise.all([

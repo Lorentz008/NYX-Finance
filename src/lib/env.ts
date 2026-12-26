@@ -22,6 +22,16 @@ const serverEnvSchema = z.object({
   UPSTASH_REDIS_REST_URL: z.string().optional().default(""),
   UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(""),
   RATE_LIMIT_REDIS_KEY_PREFIX: z.string().optional().default("nyx"),
+  TRUSTED_PROXY_PROVIDER: z
+    .enum(["vercel", "cloudflare", "standard"])
+    .optional()
+    .default("vercel"),
+  OBJECT_STORAGE_ENDPOINT: z.string().optional().default(""),
+  OBJECT_STORAGE_BUCKET: z.string().optional().default(""),
+  OBJECT_STORAGE_ACCESS_KEY: z.string().optional().default(""),
+  OBJECT_STORAGE_SECRET_KEY: z.string().optional().default(""),
+  OBJECT_STORAGE_REGION: z.string().optional().default("auto"),
+  CRON_SECRET: z.string().optional().default(""),
 });
 
 export interface EnvHealth {
@@ -38,6 +48,7 @@ export interface EnvHealth {
     transactionalEmailConfigured: boolean;
     objectStorageConfigured: boolean;
     distributedRateLimitConfigured: boolean;
+    cronConfigured: boolean;
   };
 }
 
@@ -51,9 +62,19 @@ export function inspectEnvironment(): EnvHealth {
     }
   }
 
+  const objectStorageConfigured = Boolean(
+    process.env.OBJECT_STORAGE_ENDPOINT?.trim() &&
+      process.env.OBJECT_STORAGE_BUCKET?.trim() &&
+      process.env.OBJECT_STORAGE_ACCESS_KEY?.trim() &&
+      process.env.OBJECT_STORAGE_SECRET_KEY?.trim()
+  );
+
   if (process.env.NODE_ENV === "production") {
     if (!process.env.NEXTAUTH_SECRET || process.env.NEXTAUTH_SECRET.length < 32) {
       issues.push("NEXTAUTH_SECRET should be at least 32 random characters in production");
+    }
+    if (!process.env.MOBILE_JWT_SECRET || process.env.MOBILE_JWT_SECRET.length < 32) {
+      issues.push("MOBILE_JWT_SECRET should be at least 32 random characters in production");
     }
     if (!isEncryptionConfigured()) {
       issues.push("CREDENTIAL_ENCRYPTION_KEY must be set in production");
@@ -62,6 +83,14 @@ export function inspectEnvironment(): EnvHealth {
       issues.push(
         "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be configured in production"
       );
+    }
+    if (!objectStorageConfigured) {
+      issues.push(
+        "OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_BUCKET, OBJECT_STORAGE_ACCESS_KEY, and OBJECT_STORAGE_SECRET_KEY must be set in production"
+      );
+    }
+    if (!process.env.CRON_SECRET || process.env.CRON_SECRET.trim().length < 16) {
+      issues.push("CRON_SECRET (at least 16 characters) must be configured in production");
     }
   }
 
@@ -85,12 +114,9 @@ export function inspectEnvironment(): EnvHealth {
         process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
       ),
       transactionalEmailConfigured: Boolean(process.env.RESEND_API_KEY),
-      objectStorageConfigured: Boolean(
-        process.env.OBJECT_STORAGE_BUCKET &&
-          process.env.OBJECT_STORAGE_ACCESS_KEY &&
-          process.env.OBJECT_STORAGE_SECRET_KEY
-      ),
+      objectStorageConfigured,
       distributedRateLimitConfigured: isDistributedRateLimitConfigured(),
+      cronConfigured: Boolean(process.env.CRON_SECRET?.trim()),
     },
   };
 }

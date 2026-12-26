@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import {
   changeOrganizationPlan,
   getOrganizationBillingSnapshot,
@@ -47,6 +48,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "billing:write");
+    const rl = await enforceRateLimitPolicy("billing_write_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const parsed = actionSchema.parse(await req.json());
     const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(
       /\/+$/,

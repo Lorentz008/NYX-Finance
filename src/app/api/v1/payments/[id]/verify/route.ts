@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { getPaymentProvider } from "@/lib/payment-engine/provider-registry";
 
 export async function POST(
@@ -10,6 +11,9 @@ export async function POST(
 ) {
   try {
     const ctx = await requireTenantContext(req, "payments:read");
+    const rl = await enforceRateLimitPolicy("payments_verify_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const { id } = await context.params;
     const payment = await prisma.payment.findFirst({
       where: { id, organizationId: ctx.organization.id },

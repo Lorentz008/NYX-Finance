@@ -1,8 +1,8 @@
 import { StorageProvider } from "./types";
 import { LocalStorageProvider } from "./providers/local";
-import { R2StorageProvider, type R2Config } from "./providers/r2";
-import { S3StorageProvider, type S3Config } from "./providers/s3";
-import { SupabaseStorageProvider, type SupabaseConfig } from "./providers/supabase";
+import { R2StorageProvider } from "./providers/r2";
+import { S3StorageProvider } from "./providers/s3";
+import { SupabaseStorageProvider } from "./providers/supabase";
 
 let _provider: StorageProvider | null = null;
 

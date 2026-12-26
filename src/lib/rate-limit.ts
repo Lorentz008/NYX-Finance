@@ -150,6 +150,55 @@ export const RATE_LIMIT_POLICIES = {
     scopeType: "org",
     failureMode: "fail_closed",
   },
+  payments_verify_org: {
+    name: "payments_verify_org",
+    limit: 60,
+    windowMs: 60_000,
+    scopeType: "org",
+    failureMode: "fail_closed",
+  },
+  invoices_write_org: {
+    name: "invoices_write_org",
+    limit: 60,
+    windowMs: 60_000,
+    scopeType: "org",
+    failureMode: "fail_closed",
+  },
+  invoices_send_org: {
+    name: "invoices_send_org",
+    limit: 30,
+    windowMs: 60_000,
+    scopeType: "org",
+    failureMode: "fail_closed",
+  },
+  billing_write_org: {
+    name: "billing_write_org",
+    limit: 20,
+    windowMs: 60_000,
+    scopeType: "org",
+    failureMode: "fail_closed",
+  },
+  developers_manage_org: {
+    name: "developers_manage_org",
+    limit: 20,
+    windowMs: 60_000,
+    scopeType: "org",
+    failureMode: "fail_closed",
+  },
+  team_write_org: {
+    name: "team_write_org",
+    limit: 30,
+    windowMs: 60_000,
+    scopeType: "org",
+    failureMode: "fail_closed",
+  },
+  org_create_user: {
+    name: "org_create_user",
+    limit: 10,
+    windowMs: 15 * 60_000,
+    scopeType: "user",
+    failureMode: "fail_closed",
+  },
 
   // Outbound webhook administration, test delivery & verification (fail-closed per org)
   webhooks_manage_org: {

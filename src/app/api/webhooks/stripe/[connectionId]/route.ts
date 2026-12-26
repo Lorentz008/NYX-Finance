@@ -5,7 +5,12 @@ import { decryptString } from "@/lib/security/encryption";
 import { verifyStripeWebhookSignature } from "@/lib/integrations/stripe/adapter";
 import { upsertExternalTransaction } from "@/lib/payments/unified-sync";
 import { logStructured } from "@/lib/audit";
-import { getClientIp } from "@/lib/api-utils";
+import {
+  getClientIp,
+  handleApiError,
+  isPrismaUniqueConstraintError,
+  readRawBodyWithLimit,
+} from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 interface StripeEventPayload {
@@ -64,7 +69,13 @@ export async function POST(
     );
   }
 
-  const rawBody = await req.text();
+  let rawBody: string;
+  try {
+    rawBody = await readRawBodyWithLimit(req);
+  } catch (err) {
+    return handleApiError(err);
+  }
+
   const webhookSecret = decryptString(connection.webhookSecretEncrypted);
   const valid = verifyStripeWebhookSignature({
     rawBody,
@@ -83,7 +94,16 @@ export async function POST(
     );
   }
 
-  const parsed = JSON.parse(rawBody) as StripeEventPayload;
+  let parsed: StripeEventPayload;
+  try {
+    parsed = JSON.parse(rawBody) as StripeEventPayload;
+  } catch {
+    return NextResponse.json(
+      { error: { code: "INVALID_JSON", message: "Invalid webhook payload." } },
+      { status: 400 }
+    );
+  }
+
   const scopedEventId = `${connection.id}:${parsed.id}`;
 
   const existingEvent = await prisma.incomingProviderEvent.findUnique({
@@ -99,16 +119,23 @@ export async function POST(
     return NextResponse.json({ received: true, duplicate: true });
   }
 
-  await prisma.incomingProviderEvent.create({
-    data: {
-      organizationId: connection.organizationId,
-      providerConnectionId: connection.id,
-      provider: "stripe",
-      externalEventId: scopedEventId,
-      eventType: parsed.type,
-      payload: parsed as unknown as Prisma.InputJsonValue,
-    },
-  });
+  try {
+    await prisma.incomingProviderEvent.create({
+      data: {
+        organizationId: connection.organizationId,
+        providerConnectionId: connection.id,
+        provider: "stripe",
+        externalEventId: scopedEventId,
+        eventType: parsed.type,
+        payload: parsed as unknown as Prisma.InputJsonValue,
+      },
+    });
+  } catch (err) {
+    if (isPrismaUniqueConstraintError(err)) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+    throw err;
+  }
 
   const obj = parsed.data?.object;
   if (obj?.id) {

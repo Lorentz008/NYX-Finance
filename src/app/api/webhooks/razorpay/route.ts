@@ -5,7 +5,12 @@ import { prisma } from "@/lib/prisma";
 import { verifyRazorpayWebhookSignature } from "@/lib/payment-engine/razorpay-provider";
 import { logStructured } from "@/lib/audit";
 import { dispatchWebhookEvent } from "@/lib/payment-engine/webhooks";
-import { getClientIp } from "@/lib/api-utils";
+import {
+  getClientIp,
+  handleApiError,
+  isPrismaUniqueConstraintError,
+  readRawBodyWithLimit,
+} from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 
 interface RazorpayWebhookPayload {
@@ -53,7 +58,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const rawBody = await req.text();
+  let rawBody: string;
+  try {
+    rawBody = await readRawBodyWithLimit(req);
+  } catch (err) {
+    return handleApiError(err);
+  }
+
   const valid = verifyRazorpayWebhookSignature({
     rawBody,
     signatureHeader: signature,
@@ -68,7 +79,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const parsed = JSON.parse(rawBody) as RazorpayWebhookPayload;
+  let parsed: RazorpayWebhookPayload;
+  try {
+    parsed = JSON.parse(rawBody) as RazorpayWebhookPayload;
+  } catch {
+    return NextResponse.json(
+      { error: { code: "INVALID_JSON", message: "Invalid webhook payload." } },
+      { status: 400 }
+    );
+  }
+
   const fallbackDigest = crypto.createHash("sha256").update(rawBody).digest("hex").slice(0, 24);
   const externalEventId =
     req.headers.get("x-razorpay-event-id") ||
@@ -88,14 +108,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ received: true, duplicate: true });
   }
 
-  await prisma.incomingProviderEvent.create({
-    data: {
-      provider: "razorpay",
-      externalEventId,
-      eventType: parsed.event,
-      payload: parsed as unknown as Prisma.InputJsonValue,
-    },
-  });
+  try {
+    await prisma.incomingProviderEvent.create({
+      data: {
+        provider: "razorpay",
+        externalEventId,
+        eventType: parsed.event,
+        payload: parsed as unknown as Prisma.InputJsonValue,
+      },
+    });
+  } catch (err) {
+    if (isPrismaUniqueConstraintError(err)) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+    throw err;
+  }
 
   const payEntity = parsed.payload?.payment?.entity;
   if (payEntity?.order_id) {

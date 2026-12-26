@@ -4,7 +4,6 @@ import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { getStorageProvider, generateStorageKey } from "@/lib/storage";
-import crypto from "crypto";
 
 const ALLOWED_MIME = new Set([
   "image/png",
@@ -60,6 +59,16 @@ export async function POST(
     }
 
     const safeExt = getSafeExt(mimeType);
+    const storageProvider = getStorageProvider();
+
+    // Verify provider supports presigned URLs before inserting an attachment row
+    if (!storageProvider.getPresignedUploadUrl) {
+      throw new HttpError(
+        501,
+        "PRESIGNED_UPLOAD_NOT_SUPPORTED",
+        "Current storage provider does not support presigned upload URLs."
+      );
+    }
 
     // Create attachment record first to get the ID for storage key
     const attachment = await prisma.expenseAttachment.create({
@@ -74,16 +83,6 @@ export async function POST(
     });
 
     const storageKey = generateStorageKey(ctx.organization.id, expense.id, attachment.id, safeExt);
-    const storageProvider = getStorageProvider();
-
-    // Check if provider supports presigned URLs
-    if (!storageProvider.getPresignedUploadUrl) {
-      throw new HttpError(
-        501,
-        "PRESIGNED_UPLOAD_NOT_SUPPORTED",
-        "Current storage provider does not support presigned upload URLs."
-      );
-    }
 
     // Generate presigned URL (valid for 1 hour by default)
     const presignedUrl = await storageProvider.getPresignedUploadUrl({

@@ -1,0 +1,180 @@
+import { prisma } from "@/lib/prisma";
+import { logStructured } from "@/lib/audit";
+import { redeliverWebhookEvent } from "@/lib/payment-engine/webhooks";
+import type { deliverWebhookSafely } from "@/lib/security/outbound-webhook";
+import { buildAdapterFromConnection } from "@/lib/integrations/registry";
+import { syncProviderConnectionIncremental } from "@/lib/integrations/sync-runner";
+import type { ProviderCollectionAdapter } from "@/lib/integrations/base/types";
+import { runOrganizationReconciliation } from "@/lib/reconciliation/engine";
+
+export interface ScheduledCronSummary {
+  webhookRetries: {
+    scanned: number;
+    claimed: number;
+    delivered: number;
+    failed: number;
+  };
+  providerSyncs: {
+    scanned: number;
+    claimed: number;
+    succeeded: number;
+    failed: number;
+    recordsSynced: number;
+  };
+  reconciliationRuns: {
+    organizationsProcessed: number;
+    failed: number;
+  };
+}
+
+/**
+ * Executes due scheduled maintenance safely across active organizations:
+ * 1. Outbound webhook retries with atomic nextRetryAt claiming.
+ * 2. Stale provider connection incremental syncs with cooldown lease locking.
+ * 3. Automatic reconciliation for organizations receiving new synced records.
+ */
+export async function runScheduledJobs(options?: {
+  now?: Date;
+  maxWebhookRetries?: number;
+  maxSyncConnections?: number;
+  syncCooldownMs?: number;
+  organizationId?: string;
+  deliverWebhook?: typeof deliverWebhookSafely;
+  adapterFactory?: (connection: Parameters<typeof buildAdapterFromConnection>[0]) => ProviderCollectionAdapter;
+}): Promise<ScheduledCronSummary> {
+  const now = options?.now ?? new Date();
+  const maxWebhookRetries = options?.maxWebhookRetries ?? 25;
+  const maxSyncConnections = options?.maxSyncConnections ?? 20;
+  const syncCooldownMs = options?.syncCooldownMs ?? 5 * 60_000;
+  const leaseCutoff = new Date(now.getTime() - syncCooldownMs);
+
+  const summary: ScheduledCronSummary = {
+    webhookRetries: { scanned: 0, claimed: 0, delivered: 0, failed: 0 },
+    providerSyncs: { scanned: 0, claimed: 0, succeeded: 0, failed: 0, recordsSynced: 0 },
+    reconciliationRuns: { organizationsProcessed: 0, failed: 0 },
+  };
+
+  // 1. Due outbound webhook retries
+  const dueEvents = await prisma.webhookEvent.findMany({
+    where: {
+      ...(options?.organizationId ? { organizationId: options.organizationId } : {}),
+      deliveryStatus: "FAILED",
+      nextRetryAt: { lte: now },
+      webhook: { active: true },
+    },
+    orderBy: { nextRetryAt: "asc" },
+    take: maxWebhookRetries,
+    select: { id: true, organizationId: true },
+  });
+  summary.webhookRetries.scanned = dueEvents.length;
+
+  for (const evt of dueEvents) {
+    const claimed = await prisma.webhookEvent.updateMany({
+      where: {
+        id: evt.id,
+        deliveryStatus: "FAILED",
+        nextRetryAt: { lte: now },
+      },
+      data: { nextRetryAt: null },
+    });
+    if (claimed.count === 0) continue;
+    summary.webhookRetries.claimed += 1;
+
+    try {
+      const updated = await redeliverWebhookEvent({
+        organizationId: evt.organizationId,
+        eventId: evt.id,
+        deliver: options?.deliverWebhook,
+      });
+      if (updated.deliveryStatus === "DELIVERED") {
+        summary.webhookRetries.delivered += 1;
+      } else {
+        summary.webhookRetries.failed += 1;
+      }
+    } catch (err) {
+      summary.webhookRetries.failed += 1;
+      logStructured("warn", "cron_webhook_retry_failed", {
+        eventId: evt.id,
+        organizationId: evt.organizationId,
+        error: err instanceof Error ? err.message.slice(0, 180) : "unknown",
+      });
+    }
+  }
+
+  // 2. Stale connected payment-provider incremental syncs
+  const staleConnections = await prisma.providerConnection.findMany({
+    where: {
+      ...(options?.organizationId ? { organizationId: options.organizationId } : {}),
+      connectionStatus: "CONNECTED",
+      provider: { in: ["STRIPE", "RAZORPAY", "MOCK"] },
+      organization: { deletedAt: null },
+      OR: [{ lastSyncAttemptAt: null }, { lastSyncAttemptAt: { lt: leaseCutoff } }],
+    },
+    orderBy: [{ lastSyncedAt: "asc" }, { createdAt: "asc" }],
+    take: maxSyncConnections,
+  });
+  summary.providerSyncs.scanned = staleConnections.length;
+
+  const orgsNeedingReconciliation = new Set<string>();
+  const getAdapter = options?.adapterFactory ?? buildAdapterFromConnection;
+
+  for (const conn of staleConnections) {
+    if (
+      (conn.provider === "STRIPE" || conn.provider === "RAZORPAY") &&
+      !conn.encryptedCredentials
+    ) {
+      continue;
+    }
+
+    const lease = await prisma.providerConnection.updateMany({
+      where: {
+        id: conn.id,
+        OR: [{ lastSyncAttemptAt: null }, { lastSyncAttemptAt: { lt: leaseCutoff } }],
+      },
+      data: { lastSyncAttemptAt: now, lastSyncError: null },
+    });
+    if (lease.count === 0) continue;
+    summary.providerSyncs.claimed += 1;
+
+    try {
+      const adapter = getAdapter(conn);
+      const result = await syncProviderConnectionIncremental({
+        connection: conn,
+        adapter,
+        maxPaymentPages: 2,
+        maxPayoutPages: 1,
+        skipAttemptUpdate: true,
+      });
+      summary.providerSyncs.succeeded += 1;
+      summary.providerSyncs.recordsSynced += result.syncedCount;
+      if (result.syncedCount > 0) {
+        orgsNeedingReconciliation.add(conn.organizationId);
+      }
+    } catch (err) {
+      summary.providerSyncs.failed += 1;
+      logStructured("warn", "cron_provider_sync_failed", {
+        connectionId: conn.id,
+        organizationId: conn.organizationId,
+        provider: conn.provider,
+        error: err instanceof Error ? err.message.slice(0, 180) : "unknown",
+      });
+    }
+  }
+
+  // 3. Auto-reconcile organizations that ingested new records
+  for (const orgId of orgsNeedingReconciliation) {
+    try {
+      await runOrganizationReconciliation(orgId, null);
+      summary.reconciliationRuns.organizationsProcessed += 1;
+    } catch (err) {
+      summary.reconciliationRuns.failed += 1;
+      logStructured("warn", "cron_reconciliation_failed", {
+        organizationId: orgId,
+        error: err instanceof Error ? err.message.slice(0, 180) : "unknown",
+      });
+    }
+  }
+
+  logStructured("info", "cron_scheduled_run_completed", { ...summary });
+  return summary;
+}

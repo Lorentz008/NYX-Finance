@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { verifyRazorpayCheckoutSignature } from "@/lib/payment-engine/razorpay-provider";
 import { calculatePlatformFeeMinor, calculateTaxMinor } from "@/lib/money";
 import { dispatchWebhookEvent } from "@/lib/payment-engine/webhooks";
@@ -17,6 +18,9 @@ const verifySchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "payments:write");
+    const rl = await enforceRateLimitPolicy("payments_verify_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const parsed = verifySchema.parse(await req.json());
 
     const keySecret = process.env.RAZORPAY_KEY_SECRET;

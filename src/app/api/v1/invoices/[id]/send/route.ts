@@ -3,6 +3,7 @@ import { formatMoney } from "@nyx/financial-core";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { sendTransactionalEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -12,6 +13,9 @@ export async function POST(
 ) {
   try {
     const ctx = await requireTenantContext(req, "invoices:write");
+    const rl = await enforceRateLimitPolicy("invoices_send_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
+
     const { id } = await context.params;
 
     const invoice = await prisma.invoice.findFirst({
