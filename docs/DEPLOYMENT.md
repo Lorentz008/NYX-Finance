@@ -54,6 +54,6 @@ NODE_ENV=production npx tsx scripts/backfill-webhook-secrets.ts
 ## Step 4: Deploy & Verify Pre-Launch Checklist
 1. Build and deploy the root Next.js app (`vercel --prod`).
 2. Verify `GET https://your-domain.com/api/health` returns HTTP `200` with `"status": "healthy"`, `"database": "connected"`, and `"environmentValid": true`.
-3. Confirm `/api/cron/process` succeeds with `Authorization: Bearer $CRON_SECRET` (webhook retries, incremental provider syncs, and auto-reconciliation). Note: `vercel.json` sets an hourly schedule (`0 * * * *`) compatible with all Vercel tiers; upgrade to `*/15 * * * *` on Vercel Pro if sub-hourly sync is desired.
+3. Confirm `/api/cron/process` succeeds with `Authorization: Bearer $CRON_SECRET` (webhook retries, incremental provider syncs, and auto-reconciliation). Note: `vercel.json` sets a daily schedule (`0 2 * * *`) compatible with Vercel Hobby; upgrade to `*/15 * * * *` on Vercel Pro (or trigger `/api/cron/process` externally) if sub-daily sync is desired.
 4. Configure Stripe SaaS Billing webhook endpoint `https://your-domain.com/api/webhooks/stripe-billing` (if using Stripe Billing), and configure each organization's tenant-scoped payment webhooks at `/api/webhooks/razorpay/[connectionId]` and `/api/webhooks/stripe/[connectionId]`.
 5. Follow [docs/MOBILE_RELEASE.md](MOBILE_RELEASE.md) to publish the companion iOS and Android binaries pointing at `EXPO_PUBLIC_API_URL=https://your-domain.com`.
