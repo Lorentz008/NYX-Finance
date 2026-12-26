@@ -18,7 +18,7 @@ const registerSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .max(128),
   organizationName: z.string().min(2).max(100).optional(),
-  provisionDemo: z.boolean().optional().default(true),
+  provisionDemo: z.boolean().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -54,8 +54,15 @@ export async function POST(req: NextRequest) {
     const orgLabel =
       parsed.organizationName?.trim() || `${parsed.name.trim().split(" ")[0]}'s Workspace`;
 
+    const demoModeEnabled = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+    const shouldProvisionDemo = demoModeEnabled
+      ? parsed.provisionDemo ?? true
+      : process.env.NODE_ENV === "production"
+        ? false
+        : (parsed.provisionDemo ?? false);
+
     let organization;
-    if (parsed.provisionDemo) {
+    if (shouldProvisionDemo) {
       const demo = await provisionDemoOrganization({
         userId: user.id,
         userEmail: user.email,
@@ -114,7 +121,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         user: { id: user.id, name: user.name, email: user.email, emailVerified: false },
-        organization: { id: organization.id, name: organization.name, slug: organization.slug },
+        organization: {
+          id: organization.id,
+          name: organization.name,
+          slug: organization.slug,
+          isDemo: organization.isDemo,
+        },
         ...(process.env.NODE_ENV !== "production" && !emailRes.delivered
           ? { verificationPreviewUrl: verifyUrl }
           : {}),

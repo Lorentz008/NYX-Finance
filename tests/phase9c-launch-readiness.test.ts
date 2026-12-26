@@ -17,7 +17,12 @@ import {
 import { issueMobileSession } from "@/lib/auth-mobile";
 import { POST as razorpayConnectionWebhookPost } from "@/app/api/webhooks/razorpay/[connectionId]/route";
 import { POST as stripeBillingWebhookPost } from "@/app/api/webhooks/stripe-billing/route";
+import {
+  setRateLimitStoreForTests,
+  resetLocalRateLimitStore,
+} from "@/lib/rate-limit";
 import { POST as presignedAttachmentPost } from "@/app/api/v1/expenses/[id]/attachments/presigned/route";
+import { POST as registerPost } from "@/app/api/auth/register/route";
 import { GET as cronGet } from "@/app/api/cron/process/route";
 
 describe("Phase 9C — Trusted Proxy Client IP & Production Env Checks", () => {
@@ -430,6 +435,96 @@ describe("Phase 9C — Inbound Webhook Hardening, Scheduled Cron & Storage Safet
       expect(attachmentCount).toBe(0);
     } finally {
       await prisma.user.delete({ where: { id: owner.id } }).catch(() => {});
+    }
+  });
+
+  it("provisions non-demo brand workspaces by default in production when NEXT_PUBLIC_DEMO_MODE is false", async () => {
+    const origNodeEnv = process.env.NODE_ENV;
+    const origDemo = process.env.NEXT_PUBLIC_DEMO_MODE;
+    const testEmail = `brand-${Date.now()}@acme.test`;
+    let createdOrgId = "";
+    let createdUserId = "";
+
+    const prodEmail = `prod-brand-${Date.now()}@acme.test`;
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+      process.env.NEXT_PUBLIC_DEMO_MODE = "false";
+      setRateLimitStoreForTests({
+        backendName: "custom_test",
+        async incrementWindow() {
+          return { count: 1, ttlMs: 60_000 };
+        },
+      });
+
+      const res = await registerPost(
+        new NextRequest("http://localhost:3000/api/auth/register", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-real-ip": "198.51.100.201",
+          },
+          body: JSON.stringify({
+            name: "Real Brand Owner",
+            email: prodEmail,
+            password: "StrongPassword123!",
+            organizationName: "Acme Global Ltd",
+            provisionDemo: true,
+          }),
+        })
+      );
+
+      expect(res.status).toBe(201);
+      const prodJson = (await res.json()) as {
+        user: { id: string };
+        organization: { id: string; isDemo: boolean };
+      };
+      expect(prodJson.organization.isDemo).toBe(false);
+      await prisma.organization.delete({ where: { id: prodJson.organization.id } }).catch(() => {});
+      await prisma.user.delete({ where: { id: prodJson.user.id } }).catch(() => {});
+    } finally {
+      setRateLimitStoreForTests(null);
+      resetLocalRateLimitStore();
+      (process.env as Record<string, string | undefined>).NODE_ENV = origNodeEnv;
+      if (origDemo !== undefined) process.env.NEXT_PUBLIC_DEMO_MODE = origDemo;
+      else delete process.env.NEXT_PUBLIC_DEMO_MODE;
+    }
+
+    // Non-production with NEXT_PUBLIC_DEMO_MODE=false defaults provisionDemo to false
+    const origDemo2 = process.env.NEXT_PUBLIC_DEMO_MODE;
+    try {
+      process.env.NEXT_PUBLIC_DEMO_MODE = "false";
+      const res2 = await registerPost(
+        new NextRequest("http://localhost:3000/api/auth/register", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-real-ip": "198.51.100.202",
+          },
+          body: JSON.stringify({
+            name: "Real Brand Owner",
+            email: testEmail,
+            password: "StrongPassword123!",
+            organizationName: "Acme Global Ltd",
+          }),
+        })
+      );
+      expect(res2.status).toBe(201);
+      const json = (await res2.json()) as {
+        user: { id: string };
+        organization: { id: string; isDemo: boolean };
+      };
+      createdUserId = json.user.id;
+      createdOrgId = json.organization.id;
+      expect(json.organization.isDemo).toBe(false);
+    } finally {
+      if (origDemo2 !== undefined) process.env.NEXT_PUBLIC_DEMO_MODE = origDemo2;
+      else delete process.env.NEXT_PUBLIC_DEMO_MODE;
+      if (createdOrgId) {
+        await prisma.organization.delete({ where: { id: createdOrgId } }).catch(() => {});
+      }
+      if (createdUserId) {
+        await prisma.user.delete({ where: { id: createdUserId } }).catch(() => {});
+      }
     }
   });
 });

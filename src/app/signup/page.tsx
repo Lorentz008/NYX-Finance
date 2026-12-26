@@ -24,6 +24,8 @@ const signupSchema = z.object({
 
 type SignupForm = z.infer<typeof signupSchema>;
 
+const isDemoModeEnabled = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+
 export default function SignupPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -34,7 +36,7 @@ export default function SignupPage() {
     formState: { errors },
   } = useForm<SignupForm>({
     resolver: zodResolver(signupSchema),
-    defaultValues: { provisionDemo: true },
+    defaultValues: { provisionDemo: isDemoModeEnabled },
   });
 
   async function onSubmit(data: SignupForm) {
@@ -62,11 +64,11 @@ export default function SignupPage() {
         return;
       }
 
-      toast.success("Welcome to NYX! Workspace provisioned.");
+      toast.success("Welcome to NYX Finance! Workspace created.");
       if (json.verificationPreviewUrl) {
         toast.info("Email verification link generated (check /verify-email in sandbox)");
       }
-      router.push("/dashboard/overview");
+      router.push(data.provisionDemo ? "/dashboard/overview" : "/dashboard/onboarding");
       router.refresh();
     } finally {
       setLoading(false);
@@ -83,25 +85,27 @@ export default function SignupPage() {
         <CardContent className="p-6 sm:p-8">
           <h1 className="text-xl font-semibold text-[#172033]">Create your NYX account</h1>
           <p className="mt-1 text-xs text-[#64748B]">
-            Provision your organization and start simulating payments in seconds.
+            {isDemoModeEnabled
+              ? "Provision your organization and explore NYX Finance workflows in seconds."
+              : "Create your business workspace to accept, track, and reconcile payments."}
           </p>
 
           <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="name">Full Name</Label>
-              <Input id="name" {...register("name")} placeholder="Ananya Iyer" />
+              <Input id="name" {...register("name")} placeholder="Alex Rivera" />
               {errors.name && <p className="text-[11px] text-[#DC4545]">{errors.name.message}</p>}
             </div>
 
             <div className="space-y-1.5">
               <Label htmlFor="email">Work Email</Label>
-              <Input id="email" type="email" {...register("email")} placeholder="ananya@company.in" />
+              <Input id="email" type="email" {...register("email")} placeholder="alex@acme.com" />
               {errors.email && <p className="text-[11px] text-[#DC4545]">{errors.email.message}</p>}
             </div>
 
             <div className="space-y-1.5">
               <Label htmlFor="organizationName">Organization / Business Name</Label>
-              <Input id="organizationName" {...register("organizationName")} placeholder="CloudScale India" />
+              <Input id="organizationName" {...register("organizationName")} placeholder="Acme Commerce" />
               {errors.organizationName && (
                 <p className="text-[11px] text-[#DC4545]">{errors.organizationName.message}</p>
               )}
@@ -113,16 +117,18 @@ export default function SignupPage() {
               {errors.password && <p className="text-[11px] text-[#DC4545]">{errors.password.message}</p>}
             </div>
 
-            <label className="flex items-start gap-2.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3 text-xs text-[#64748B]">
-              <input
-                type="checkbox"
-                {...register("provisionDemo")}
-                className="mt-0.5 h-4 w-4 rounded border-[#E5E7EB] accent-[#635BFF]"
-              />
-              <span>
-                <strong className="text-[#172033]">Seed Demo Dataset</strong> — Populate my new workspace with realistic simulated customers, payments, links, and settlements.
-              </span>
-            </label>
+            {isDemoModeEnabled && (
+              <label className="flex items-start gap-2.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3 text-xs text-[#64748B]">
+                <input
+                  type="checkbox"
+                  {...register("provisionDemo")}
+                  className="mt-0.5 h-4 w-4 rounded border-[#E5E7EB] accent-[#635BFF]"
+                />
+                <span>
+                  <strong className="text-[#172033]">Seed Demo Dataset</strong> — Populate my new workspace with realistic simulated customers, payments, links, and settlements.
+                </span>
+              </label>
+            )}
 
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? "Creating workspace..." : "Create account"} <ArrowRight className="h-4 w-4" />
