@@ -68,7 +68,11 @@ export default function TeamPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error?.message || "Invite failed");
-      toast.success("Team member added/invited");
+      toast.success(
+        json.inviteEmailSent
+          ? "Team member invited and email sent"
+          : "Team member invited (email preview logged cleanly)"
+      );
       setOpen(false);
       setEmail("");
       queryClient.invalidateQueries({ queryKey: ["team"] });

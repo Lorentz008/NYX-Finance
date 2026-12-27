@@ -55,6 +55,7 @@ const ALL_EVENTS = [
   "payout.processed",
   "subscription.renewed",
   "subscription.past_due",
+  "reconciliation.discrepancy",
 ];
 
 export default function WebhooksPage() {

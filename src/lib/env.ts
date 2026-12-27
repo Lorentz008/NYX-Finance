@@ -3,12 +3,14 @@ import { isEncryptionConfigured } from "@/lib/security/encryption";
 import { isDistributedRateLimitConfigured } from "@/lib/rate-limit";
 
 const serverEnvSchema = z.object({
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  DATABASE_URL: z.string().trim().min(1, "DATABASE_URL is required"),
   NEXTAUTH_SECRET: z.string().min(16, "NEXTAUTH_SECRET must be at least 16 characters"),
-  NEXTAUTH_URL: z.string().url().optional(),
-  CREDENTIAL_ENCRYPTION_KEY: z.string().optional().default(""),
+  NEXTAUTH_URL: z.string().trim().url().optional(),
+  CREDENTIAL_ENCRYPTION_KEY: z.string().trim().optional().default(""),
   MOBILE_JWT_SECRET: z.string().optional().default(""),
-  PAYMENT_PROVIDER: z.enum(["mock", "razorpay", "stripe"]).default("mock"),
+  PAYMENT_PROVIDER: z
+    .preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase() : v), z.enum(["mock", "razorpay", "stripe"]))
+    .default("mock"),
   RAZORPAY_KEY_ID: z.string().optional().default(""),
   RAZORPAY_KEY_SECRET: z.string().optional().default(""),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(""),
@@ -23,7 +25,10 @@ const serverEnvSchema = z.object({
   UPSTASH_REDIS_REST_TOKEN: z.string().optional().default(""),
   RATE_LIMIT_REDIS_KEY_PREFIX: z.string().optional().default("nyx"),
   TRUSTED_PROXY_PROVIDER: z
-    .enum(["vercel", "cloudflare", "standard"])
+    .preprocess(
+      (v) => (typeof v === "string" ? v.trim().toLowerCase() : v),
+      z.enum(["vercel", "cloudflare", "standard"])
+    )
     .optional()
     .default("vercel"),
   OBJECT_STORAGE_ENDPOINT: z.string().optional().default(""),
