@@ -3,16 +3,19 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signIn, getProviders } from "next-auth/react";
+import { signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
 import { FlaskConical, ArrowRight, ShieldCheck } from "lucide-react";
 import { NyxLogo } from "@/components/brand/nyx-logo";
+import { GoogleSignInButton } from "@/components/auth/google-signin-button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+
+const isDemoModeEnabled = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
 const loginSchema = z.object({
   email: z.string().email("Valid email required"),
@@ -23,7 +26,6 @@ type LoginForm = z.infer<typeof loginSchema>;
 
 export default function LoginPage() {
   const router = useRouter();
-  const [hasGoogle, setHasGoogle] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const {
@@ -36,11 +38,16 @@ export default function LoginPage() {
   });
 
   useEffect(() => {
-    getProviders().then((providers) => {
-      if (providers && "google" in providers) {
-        setHasGoogle(true);
-      }
-    });
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get("error");
+    if (!err) return;
+    if (err === "TOO_MANY_ATTEMPTS") {
+      toast.error("Too many login attempts. Please wait 15 minutes before retrying.");
+    } else if (err === "RATE_LIMIT_UNAVAILABLE") {
+      toast.error("Login protection is temporarily unavailable. Please retry shortly.");
+    } else {
+      toast.error("Authentication could not be completed. Please try again.");
+    }
   }, []);
 
   async function performLogin(email: string, password: string) {
@@ -80,9 +87,17 @@ export default function LoginPage() {
             Access payments, settlements, analytics, and developer tools.
           </p>
 
+          <div className="mt-6">
+            <GoogleSignInButton
+              label="Continue with Google"
+              callbackUrl="/dashboard/overview"
+              disabled={loading}
+            />
+          </div>
+
           <form
             onSubmit={handleSubmit((d) => performLogin(d.email, d.password))}
-            className="mt-6 space-y-4"
+            className="space-y-4"
           >
             <div className="space-y-1.5">
               <Label htmlFor="email">Email address</Label>
@@ -106,19 +121,8 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          {hasGoogle && (
-            <Button
-              type="button"
-              variant="secondary"
-              className="mt-3 w-full"
-              onClick={() => signIn("google", { callbackUrl: "/dashboard/overview" })}
-            >
-              Continue with Google
-            </Button>
-          )}
-
-          {/* Demo Access Box */}
-          <div className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4">
+          {isDemoModeEnabled && (
+            <div className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4">
             <div className="flex items-center gap-2 text-xs font-semibold text-[#172033]">
               <FlaskConical className="h-4 w-4 text-[#D97706]" /> Instant Test Sandbox Access
             </div>
@@ -153,7 +157,8 @@ export default function LoginPage() {
                 Demo Finance Role
               </Button>
             </div>
-          </div>
+            </div>
+          )}
 
           <div className="mt-6 flex items-center justify-between text-xs text-[#64748B]">
             <span>New to NYX?</span>

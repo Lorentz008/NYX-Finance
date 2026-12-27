@@ -15,6 +15,7 @@ import {
   setStorageProviderForTests,
 } from "@/lib/storage";
 import { issueMobileSession } from "@/lib/auth-mobile";
+import { authOptions } from "@/lib/auth";
 import { POST as razorpayConnectionWebhookPost } from "@/app/api/webhooks/razorpay/[connectionId]/route";
 import { POST as stripeBillingWebhookPost } from "@/app/api/webhooks/stripe-billing/route";
 import {
@@ -525,6 +526,59 @@ describe("Phase 9C — Inbound Webhook Hardening, Scheduled Cron & Storage Safet
       if (createdUserId) {
         await prisma.user.delete({ where: { id: createdUserId } }).catch(() => {});
       }
+    }
+  });
+
+  it("provisions a clean non-demo workspace on first Google sign-in and rejects unverified Google emails", async () => {
+    const signInCallback = authOptions.callbacks?.signIn;
+    expect(signInCallback).toBeDefined();
+
+    const unverifiedRes = await signInCallback!({
+      user: { id: "g1", email: "unverified@google.test", name: "Unverified" },
+      account: { provider: "google", type: "oauth", providerAccountId: "g1" },
+      profile: { email_verified: false } as never,
+    });
+    expect(unverifiedRes).toBe(false);
+
+    const gEmail = `google-brand-${Date.now()}@acme.test`;
+    let gUserId = "";
+    let gOrgId = "";
+
+    try {
+      const ok1 = await signInCallback!({
+        user: { id: "g2", email: gEmail, name: "Maya Patel" },
+        account: { provider: "google", type: "oauth", providerAccountId: "g2" },
+        profile: { email_verified: true } as never,
+      });
+      expect(ok1).toBe(true);
+
+      const createdUser = await prisma.user.findUniqueOrThrow({
+        where: { email: gEmail },
+        include: { memberships: { include: { organization: true } } },
+      });
+      gUserId = createdUser.id;
+      expect(createdUser.emailVerified).not.toBeNull();
+      expect(createdUser.memberships).toHaveLength(1);
+      gOrgId = createdUser.memberships[0]!.organizationId;
+      expect(createdUser.activeOrganizationId).toBe(gOrgId);
+      expect(createdUser.memberships[0]!.role).toBe("OWNER");
+      expect(createdUser.memberships[0]!.organization.isDemo).toBe(false);
+
+      // Repeat sign-in does not create a duplicate workspace
+      const ok2 = await signInCallback!({
+        user: { id: "g2", email: gEmail, name: "Maya Patel" },
+        account: { provider: "google", type: "oauth", providerAccountId: "g2" },
+        profile: { email_verified: true } as never,
+      });
+      expect(ok2).toBe(true);
+
+      const membershipsAfter = await prisma.organizationMember.count({
+        where: { userId: gUserId },
+      });
+      expect(membershipsAfter).toBe(1);
+    } finally {
+      if (gOrgId) await prisma.organization.delete({ where: { id: gOrgId } }).catch(() => {});
+      if (gUserId) await prisma.user.delete({ where: { id: gUserId } }).catch(() => {});
     }
   });
 });

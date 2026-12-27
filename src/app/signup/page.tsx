@@ -10,6 +10,7 @@ import { z } from "zod";
 import { toast } from "sonner";
 import { ArrowRight } from "lucide-react";
 import { NyxLogo } from "@/components/brand/nyx-logo";
+import { GoogleSignInButton } from "@/components/auth/google-signin-button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -90,7 +91,15 @@ export default function SignupPage() {
               : "Create your business workspace to accept, track, and reconcile payments."}
           </p>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4">
+          <div className="mt-6">
+            <GoogleSignInButton
+              label="Sign up with Google"
+              callbackUrl="/dashboard/onboarding"
+              disabled={loading}
+            />
+          </div>
+
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="name">Full Name</Label>
               <Input id="name" {...register("name")} placeholder="Alex Rivera" />

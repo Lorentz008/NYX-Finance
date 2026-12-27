@@ -28,6 +28,62 @@ export async function activatePendingInvites(userId: string, email: string) {
   }
 }
 
+export async function ensureUserHasActiveOrganization(params: {
+  userId: string;
+  email: string;
+  name?: string | null;
+}): Promise<string> {
+  const existingMembership = await prisma.organizationMember.findFirst({
+    where: {
+      userId: params.userId,
+      status: "ACTIVE",
+      organization: { deletedAt: null },
+    },
+    orderBy: { createdAt: "asc" },
+    select: { organizationId: true },
+  });
+
+  if (existingMembership) {
+    await prisma.user.updateMany({
+      where: { id: params.userId, activeOrganizationId: null },
+      data: { activeOrganizationId: existingMembership.organizationId },
+    });
+    return existingMembership.organizationId;
+  }
+
+  const label = params.name?.trim()?.split(/\s+/)[0] || "NYX";
+  const orgName = `${label}'s Workspace`;
+  const slugBase =
+    orgName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "nyx-org";
+
+  const org = await prisma.organization.create({
+    data: {
+      name: orgName,
+      slug: `${slugBase}-${Date.now().toString(36)}`,
+      supportEmail: params.email.toLowerCase(),
+      mode: "TEST",
+      isDemo: false,
+      members: {
+        create: {
+          userId: params.userId,
+          role: "OWNER",
+          status: "ACTIVE",
+        },
+      },
+    },
+  });
+
+  await prisma.user.update({
+    where: { id: params.userId },
+    data: { activeOrganizationId: org.id },
+  });
+
+  return org.id;
+}
+
 const providers: NextAuthOptions["providers"] = [
   CredentialsProvider({
     name: "Credentials",
@@ -116,8 +172,12 @@ export const authOptions: NextAuthOptions = {
   secret: process.env.NEXTAUTH_SECRET,
   providers,
   callbacks: {
-    async signIn({ user, account }) {
-      if (account?.provider === "google" && user.email) {
+    async signIn({ user, account, profile }) {
+      if (account?.provider === "google") {
+        if (!user.email) return false;
+        const emailVerified = (profile as { email_verified?: boolean } | undefined)?.email_verified;
+        if (emailVerified === false) return false;
+
         const email = user.email.toLowerCase();
         let dbUser = await prisma.user.findUnique({ where: { email } });
         if (!dbUser) {
@@ -129,8 +189,22 @@ export const authOptions: NextAuthOptions = {
               emailVerified: new Date(),
             },
           });
+        } else if (!dbUser.emailVerified || (!dbUser.image && user.image)) {
+          dbUser = await prisma.user.update({
+            where: { id: dbUser.id },
+            data: {
+              emailVerified: dbUser.emailVerified ?? new Date(),
+              ...(user.image && !dbUser.image ? { image: user.image } : {}),
+            },
+          });
         }
+
         await activatePendingInvites(dbUser.id, dbUser.email);
+        await ensureUserHasActiveOrganization({
+          userId: dbUser.id,
+          email: dbUser.email,
+          name: dbUser.name,
+        });
       }
       return true;
     },
