@@ -3,9 +3,27 @@ import { expect, test } from "@playwright/test";
 test.describe("NYX Finance Browser E2E Smoke Suite", () => {
   test("public pages and login OAuth UI render cleanly without runtime errors", async ({ page }) => {
     const errors: string[] = [];
+    const server500s: string[] = [];
     page.on("pageerror", (err) => errors.push(`${page.url()} :: ${err.message}`));
+    page.on("response", (res) => {
+      if (res.status() >= 500) server500s.push(`${res.status()} ${res.url()}`);
+    });
 
-    for (const path of ["/", "/pricing", "/contact", "/privacy", "/terms"]) {
+    for (const path of [
+      "/",
+      "/features",
+      "/providers",
+      "/pricing",
+      "/products",
+      "/developers",
+      "/docs",
+      "/about",
+      "/contact",
+      "/privacy",
+      "/terms",
+      "/security",
+      "/forgot-password",
+    ]) {
       const res = await page.goto(path);
       expect(res?.status()).toBe(200);
       await expect(page.locator("body")).not.toBeEmpty();
@@ -17,13 +35,19 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await expect(page.getByLabel(/password/i)).toBeVisible();
 
     expect(errors).toEqual([]);
+    expect(server500s).toEqual([]);
   });
 
-  test("full signup -> dashboard overview -> CSV presets -> accounting reports -> settings lifecycle", async ({
+  test("full signup -> all 31 dashboard routes zero-error crawl -> workspace lifecycle", async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     const errors: string[] = [];
-    page.on("pageerror", (err) => errors.push(err.message));
+    const server500s: string[] = [];
+    page.on("pageerror", (err) => errors.push(`${page.url()} :: ${err.message}`));
+    page.on("response", (res) => {
+      if (res.status() >= 500) server500s.push(`${res.status()} ${res.url()}`);
+    });
 
     const uniqueEmail = `e2e-${Date.now()}@nyx.test`;
     await page.goto("/signup");
@@ -35,25 +59,63 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await page.getByRole("button", { name: /^create account$/i }).click();
     await page.waitForURL(/\/dashboard\/(overview|onboarding)/, { timeout: 20_000 });
 
-    // Email verification reminder banner should show for unverified newly registered user
+    // Crawl every single dashboard route in Chrome and ensure zero crashes / 500s
+    const dashboardRoutes = [
+      "/dashboard/overview",
+      "/dashboard/onboarding",
+      "/dashboard/qr-codes",
+      "/dashboard/payment-links",
+      "/dashboard/checkout",
+      "/dashboard/invoices",
+      "/dashboard/payments",
+      "/dashboard/transactions",
+      "/dashboard/orders",
+      "/dashboard/refunds",
+      "/dashboard/disputes",
+      "/dashboard/payouts",
+      "/dashboard/settlements",
+      "/dashboard/reconciliation",
+      "/dashboard/customers",
+      "/dashboard/products",
+      "/dashboard/subscriptions",
+      "/dashboard/expenses",
+      "/dashboard/analytics",
+      "/dashboard/analytics/revenue",
+      "/dashboard/analytics/cash-flow",
+      "/dashboard/analytics/profitability",
+      "/dashboard/reports",
+      "/dashboard/integrations",
+      "/dashboard/developers",
+      "/dashboard/api-keys",
+      "/dashboard/webhooks",
+      "/dashboard/team",
+      "/dashboard/billing",
+      "/dashboard/notifications",
+      "/dashboard/settings",
+    ];
+
+    for (const route of dashboardRoutes) {
+      const res = await page.goto(route);
+      expect(res?.status(), `Unexpected status on ${route}`).toBeLessThan(500);
+      await expect(page.locator("body")).not.toBeEmpty();
+    }
+
+    // Verify key Phase 9D-9F interactive elements
     await page.goto("/dashboard/overview");
     await expect(page.getByText(/verify your email address/i)).toBeVisible({ timeout: 10_000 });
 
-    // Integrations page shows CSV presets and Stripe OAuth button
     await page.goto("/dashboard/integrations");
     await expect(page.getByRole("button", { name: /connect with stripe/i })).toBeVisible();
     await expect(page.getByText(/Auto-Mapped Provider & Bank Presets/i)).toBeVisible();
     await page.getByRole("button", { name: /PayPal Activity Export/i }).click();
     await expect(page.getByRole("button", { name: /Sample Header CSV/i })).toBeVisible();
 
-    // Reports page shows accounting export profiles
     await page.goto("/dashboard/reports");
     await expect(page.getByText("QuickBooks Online Import")).toBeVisible();
     await expect(page.getByText("Xero Bank Statement Export")).toBeVisible();
     await expect(page.getByText("Zoho Books Ledger Export")).toBeVisible();
     await expect(page.getByText("Tally Prime Voucher Export")).toBeVisible();
 
-    // Settings page shows Active Mobile Sessions, GDPR Data Export, and Workspace Deletion
     await page.goto("/dashboard/settings");
     await expect(page.getByText(/Active Mobile & Device Sessions/i)).toBeVisible();
     await expect(page.getByText(/Full Data Export \(JSON\)/i)).toBeVisible();
@@ -74,7 +136,9 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
       waitUntil: "commit",
       timeout: 15_000,
     });
+    await expect(page.getByText(/No Active Workspace/i)).toBeVisible({ timeout: 10_000 });
 
     expect(errors).toEqual([]);
+    expect(server500s).toEqual([]);
   });
 });

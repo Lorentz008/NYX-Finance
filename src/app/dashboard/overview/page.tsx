@@ -163,7 +163,7 @@ export default function DashboardOverviewPage() {
   const [settling, setSettling] = useState(false);
   const queryClient = useQueryClient();
 
-  const { data, isLoading, error } = useQuery<OverviewResponse>({
+  const { data, isLoading, error } = useQuery<OverviewResponse, Error & { code?: string }>({
     queryKey: ["overview", range, startDate, endDate, providerFilter, currencyFilter],
     queryFn: async () => {
       const qs = new URLSearchParams({ range });
@@ -172,7 +172,16 @@ export default function DashboardOverviewPage() {
       if (providerFilter !== "ALL") qs.set("provider", providerFilter);
       if (currencyFilter !== "ALL") qs.set("currency", currencyFilter);
       const res = await fetch(`/api/v1/analytics/overview?${qs.toString()}`);
-      if (!res.ok) throw new Error("Failed to load overview metrics");
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as {
+          error?: { code?: string; message?: string };
+        } | null;
+        const err = new Error(
+          errJson?.error?.message || "Failed to load overview metrics"
+        ) as Error & { code?: string };
+        err.code = errJson?.error?.code;
+        throw err;
+      }
       return res.json();
     },
   });
@@ -236,10 +245,18 @@ export default function DashboardOverviewPage() {
   }
 
   if (error || !data) {
+    const noWorkspace = error?.code === "NO_ORGANIZATION";
     return (
       <Card>
-        <CardContent className="p-8 text-center text-sm text-[#DC4545]">
-          Unable to load dashboard metrics. Verify PostgreSQL connectivity and refresh.
+        <CardContent className="p-8 text-center">
+          <div className="text-sm font-semibold text-[#172033]">
+            {noWorkspace ? "No Active Workspace" : "Unable to load dashboard metrics"}
+          </div>
+          <p className="mt-1 text-xs text-[#64748B]">
+            {noWorkspace
+              ? "Your previous workspace was closed. Create or select a workspace from the organization switcher in the top bar."
+              : "Verify PostgreSQL connectivity and refresh the page."}
+          </p>
         </CardContent>
       </Card>
     );
