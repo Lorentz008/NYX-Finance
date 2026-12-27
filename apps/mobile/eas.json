@@ -9,6 +9,9 @@
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://nyx-finance-eight.vercel.app"
+      },
       "ios": {
         "simulator": false
       },
@@ -17,7 +20,10 @@
       }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://nyx-finance-eight.vercel.app"
+      }
     }
   },
   "submit": {

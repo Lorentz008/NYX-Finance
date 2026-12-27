@@ -36,9 +36,23 @@ export default function PrivacyPolicyPage() {
           </section>
 
           <section>
-            <h2 className="text-sm font-semibold text-[#172033]">4. Credential Protection &amp; Retention</h2>
+            <h2 className="text-sm font-semibold text-[#172033]">4. Credential Protection, Export &amp; Erasure</h2>
             <p className="mt-2">
-              Connected provider API credentials and webhook secrets are encrypted server-side with AES-256-GCM. You can disconnect an integration, revoke API keys, or deactivate mobile device sessions at any time.
+              Connected provider API credentials and webhook secrets are encrypted server-side with AES-256-GCM. Workspace Owners can export a full JSON archive of organization records at any time from Workspace Settings (<code>/api/organizations/export</code>), disconnect integrations, revoke API keys, deactivate mobile sessions, or permanently delete a workspace (<code>DELETE /api/organizations</code>).
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-sm font-semibold text-[#172033]">5. Operator &amp; Privacy Contact</h2>
+            <p className="mt-2">
+              Operated by {process.env.NEXT_PUBLIC_LEGAL_ENTITY_NAME || "NYX Finance"}. For privacy, data export, or account erasure requests, contact{" "}
+              <a
+                className="font-medium text-[#635BFF] underline"
+                href={`mailto:${process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "support@nyxfinance.app"}`}
+              >
+                {process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "support@nyxfinance.app"}
+              </a>
+              .
             </p>
           </section>
         </div>

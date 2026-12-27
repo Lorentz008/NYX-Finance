@@ -402,4 +402,21 @@ export class RazorpayCollectionAdapter implements ProviderCollectionAdapter {
     if (sigBuf.length !== expBuf.length) return false;
     return crypto.timingSafeEqual(sigBuf, expBuf);
   }
+
+  async verifyCredentials() {
+    try {
+      await this.request<{ entity: string; count: number }>("/payments?count=1");
+      return {
+        valid: true,
+        accountId: this.keyId,
+        country: "IN",
+        defaultCurrency: "INR",
+      };
+    } catch (err) {
+      return {
+        valid: false,
+        error: err instanceof Error ? err.message : "Razorpay key verification failed.",
+      };
+    }
+  }
 }

@@ -404,4 +404,43 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
       webhookSecret: this.webhookSecret,
     });
   }
+
+  async verifyCredentials() {
+    try {
+      const account = await this.requestForm<{
+        id: string;
+        country?: string;
+        default_currency?: string;
+        business_profile?: { name?: string | null };
+        settings?: { dashboard?: { display_name?: string | null } };
+      }>("/account");
+      return {
+        valid: true,
+        accountId: account.id,
+        accountName:
+          account.business_profile?.name ||
+          account.settings?.dashboard?.display_name ||
+          undefined,
+        country: account.country?.toUpperCase(),
+        defaultCurrency: account.default_currency?.toUpperCase(),
+      };
+    } catch (acctErr) {
+      // Restricted Stripe keys (rk_live_ / rk_test_) may allow Balance/Payments without /v1/account
+      if (this.secretKey.startsWith("rk_")) {
+        try {
+          await this.requestForm<{ object: string }>("/balance");
+          return { valid: true };
+        } catch (balErr) {
+          return {
+            valid: false,
+            error: balErr instanceof Error ? balErr.message : "Stripe key verification failed.",
+          };
+        }
+      }
+      return {
+        valid: false,
+        error: acctErr instanceof Error ? acctErr.message : "Stripe key verification failed.",
+      };
+    }
+  }
 }

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getAuthSession } from "@/lib/auth";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
-import { handleApiError } from "@/lib/api-utils";
+import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { provisionDemoOrganization } from "@/lib/demo-seed";
 import { recordAuditLog } from "@/lib/audit";
@@ -144,7 +144,9 @@ export async function PATCH(req: NextRequest) {
       businessType: z.string().min(2).max(80).optional(),
       website: z.string().url().or(z.literal("")).optional(),
       supportEmail: z.string().email().optional(),
-      currency: z.enum(["INR", "USD", "EUR", "GBP"]).optional(),
+      currency: currencyCodeSchema.optional(),
+      country: z.string().trim().toUpperCase().min(2).max(4).optional(),
+      timezone: z.string().trim().min(2).max(64).optional(),
       mode: z.enum(["TEST", "LIVE"]).optional(),
       gstin: z.string().max(24).optional(),
       pan: z.string().max(16).optional(),
@@ -159,6 +161,8 @@ export async function PATCH(req: NextRequest) {
         ...(parsed.website !== undefined ? { website: parsed.website || null } : {}),
         ...(parsed.supportEmail ? { supportEmail: parsed.supportEmail } : {}),
         ...(parsed.currency ? { currency: parsed.currency } : {}),
+        ...(parsed.country ? { country: parsed.country } : {}),
+        ...(parsed.timezone ? { timezone: parsed.timezone } : {}),
         ...(parsed.mode ? { mode: parsed.mode } : {}),
         ...(parsed.gstin !== undefined ? { gstin: parsed.gstin || null } : {}),
         ...(parsed.pan !== undefined ? { pan: parsed.pan || null } : {}),
@@ -176,6 +180,103 @@ export async function PATCH(req: NextRequest) {
     });
 
     return NextResponse.json({ organization: updated });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const ctx = await requireTenantContext(req, "org:write");
+    if (ctx.role !== "OWNER") {
+      throw new HttpError(
+        403,
+        "OWNER_REQUIRED",
+        "Only a workspace Owner can permanently delete an organization."
+      );
+    }
+
+    const body = z
+      .object({
+        confirmSlug: z.string().trim().min(1),
+      })
+      .parse(await req.json());
+
+    if (body.confirmSlug !== ctx.organization.slug) {
+      throw new HttpError(
+        400,
+        "SLUG_CONFIRMATION_MISMATCH",
+        "Confirmation slug does not match this organization."
+      );
+    }
+
+    const orgId = ctx.organization.id;
+    const now = new Date();
+
+    await prisma.$transaction(async (tx) => {
+      await tx.organization.update({
+        where: { id: orgId },
+        data: { deletedAt: now },
+      });
+
+      await tx.providerConnection.updateMany({
+        where: { organizationId: orgId },
+        data: {
+          connectionStatus: "DISCONNECTED",
+          encryptedCredentials: null,
+          webhookSecretEncrypted: null,
+        },
+      });
+
+      await tx.apiKey.updateMany({
+        where: { organizationId: orgId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+
+      await tx.webhook.updateMany({
+        where: { organizationId: orgId, active: true },
+        data: { active: false },
+      });
+
+      await tx.mobileSession.updateMany({
+        where: { organizationId: orgId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+
+      await tx.pushDeviceToken.updateMany({
+        where: { organizationId: orgId, active: true },
+        data: { active: false },
+      });
+
+      if (ctx.userId) {
+        const fallbackMembership = await tx.organizationMember.findFirst({
+          where: {
+            userId: ctx.userId,
+            status: "ACTIVE",
+            organizationId: { not: orgId },
+            organization: { deletedAt: null },
+          },
+          orderBy: { createdAt: "asc" },
+        });
+        await tx.user.update({
+          where: { id: ctx.userId },
+          data: { activeOrganizationId: fallbackMembership?.organizationId ?? null },
+        });
+      }
+    });
+
+    await recordAuditLog({
+      organizationId: orgId,
+      actorId: ctx.userId,
+      actorEmail: ctx.userEmail,
+      action: "organization.deleted",
+      resourceType: "Organization",
+      resourceId: orgId,
+      metadata: { slug: ctx.organization.slug },
+      ipAddress: getClientIp(req),
+    });
+
+    return NextResponse.json({ deleted: true, organizationId: orgId });
   } catch (err) {
     return handleApiError(err);
   }

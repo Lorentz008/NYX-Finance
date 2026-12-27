@@ -3,18 +3,21 @@ import type { Prisma, ProviderType } from "@prisma/client";
 import type { ProviderId } from "@nyx/shared-types";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireTenantContext } from "@/lib/rbac";
+import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { encryptJson, encryptString } from "@/lib/security/encryption";
 import { getDefaultCapabilities } from "@/lib/integrations/capabilities";
 import { assertEntitlementLimit } from "@/lib/billing/entitlements";
 import { recordAuditLog } from "@/lib/audit";
+import { StripeCollectionAdapter } from "@/lib/integrations/stripe/adapter";
+import { RazorpayCollectionAdapter } from "@/lib/integrations/razorpay/adapter";
 
 const connectProviderSchema = z.object({
   provider: z.enum(["RAZORPAY", "STRIPE", "CSV", "MOCK"]),
   displayName: z.string().trim().min(2).max(100),
   mode: z.enum(["TEST", "LIVE"]).default("TEST"),
   providerAccountId: z.string().trim().max(120).optional().or(z.literal("")),
+  verifyImmediately: z.boolean().optional().default(false),
   credentials: z
     .object({
       apiKeyId: z.string().trim().optional(),
@@ -91,6 +94,69 @@ export async function POST(req: NextRequest) {
     const providerKey = toProviderId(parsed.provider);
     const defaultCaps = getDefaultCapabilities(providerKey);
 
+    const secretToken =
+      parsed.credentials?.apiSecret || parsed.credentials?.restrictedKey || "";
+    const keyIdToken = parsed.credentials?.apiKeyId || "";
+
+    // Enforce clear TEST vs LIVE key-prefix hygiene so sandbox keys never enter LIVE mode
+    if (parsed.provider === "STRIPE" && secretToken) {
+      if (
+        parsed.mode === "LIVE" &&
+        (secretToken.startsWith("sk_test_") || secretToken.startsWith("rk_test_"))
+      ) {
+        throw new HttpError(
+          400,
+          "KEY_MODE_MISMATCH",
+          "Cannot connect a Stripe TEST key (sk_test_/rk_test_) in LIVE mode."
+        );
+      }
+      if (
+        parsed.mode === "TEST" &&
+        (secretToken.startsWith("sk_live_") || secretToken.startsWith("rk_live_"))
+      ) {
+        throw new HttpError(
+          400,
+          "KEY_MODE_MISMATCH",
+          "Cannot connect a Stripe LIVE key (sk_live_/rk_live_) in TEST mode."
+        );
+      }
+    }
+    if (parsed.provider === "RAZORPAY" && keyIdToken) {
+      if (parsed.mode === "LIVE" && keyIdToken.startsWith("rzp_test_")) {
+        throw new HttpError(
+          400,
+          "KEY_MODE_MISMATCH",
+          "Cannot connect a Razorpay TEST key (rzp_test_) in LIVE mode."
+        );
+      }
+      if (parsed.mode === "TEST" && keyIdToken.startsWith("rzp_live_")) {
+        throw new HttpError(
+          400,
+          "KEY_MODE_MISMATCH",
+          "Cannot connect a Razorpay LIVE key (rzp_live_) in TEST mode."
+        );
+      }
+    }
+
+    let discoveredAccountId = parsed.providerAccountId || null;
+    if (parsed.verifyImmediately && (parsed.provider === "STRIPE" || parsed.provider === "RAZORPAY")) {
+      const adapter =
+        parsed.provider === "STRIPE"
+          ? new StripeCollectionAdapter({ secretKey: secretToken })
+          : new RazorpayCollectionAdapter({ keyId: keyIdToken, keySecret: secretToken });
+      const check = await adapter.verifyCredentials();
+      if (!check.valid) {
+        throw new HttpError(
+          400,
+          "INVALID_PROVIDER_CREDENTIALS",
+          check.error || "Provider rejected these API credentials."
+        );
+      }
+      if (!discoveredAccountId && check.accountId) {
+        discoveredAccountId = check.accountId;
+      }
+    }
+
     let encryptedCredentials: string | null = null;
     if (
       parsed.credentials &&
@@ -120,7 +186,7 @@ export async function POST(req: NextRequest) {
         provider: parsed.provider,
         displayName: parsed.displayName,
         mode: parsed.mode,
-        providerAccountId: parsed.providerAccountId || null,
+        providerAccountId: discoveredAccountId,
         encryptedCredentials,
         webhookSecretEncrypted,
         capabilities: defaultCaps as unknown as Prisma.InputJsonValue,

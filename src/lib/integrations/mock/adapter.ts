@@ -118,4 +118,12 @@ export class MockCollectionAdapter implements ProviderCollectionAdapter {
     if (!this.webhookSecret) return false;
     return verifyWebhookSignature(rawBody, signatureHeader, this.webhookSecret);
   }
+
+  async verifyCredentials() {
+    return {
+      valid: true,
+      accountId: "mock_sandbox_merchant",
+      accountName: "NYX Test Sandbox",
+    };
+  }
 }

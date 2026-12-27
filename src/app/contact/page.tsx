@@ -13,7 +13,7 @@ export default function ContactPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [company, setCompany] = useState("");
-  const [monthlyVolume, setMonthlyVolume] = useState("₹10L – ₹1Cr / mo");
+  const [monthlyVolume, setMonthlyVolume] = useState("$10k – $100k / mo");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [ticketId, setTicketId] = useState<string | null>(null);
@@ -79,18 +79,18 @@ export default function ContactPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="name">Full Name</Label>
-                    <Input id="name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Aarav Mehta" />
+                    <Input id="name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Jordan Taylor" />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="email">Work Email</Label>
-                    <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="aarav@company.in" />
+                    <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="jordan@company.com" />
                   </div>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="company">Company Name</Label>
-                    <Input id="company" value={company} onChange={(e) => setCompany(e.target.value)} required placeholder="Acme Fintech Pvt Ltd" />
+                    <Input id="company" value={company} onChange={(e) => setCompany(e.target.value)} required placeholder="Acme Commerce Inc." />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="volume">Estimated Monthly Volume</Label>

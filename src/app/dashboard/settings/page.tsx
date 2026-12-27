@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Save, ShieldAlert } from "lucide-react";
+import { Download, Save, ShieldAlert, Trash2 } from "lucide-react";
+import { SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -28,6 +30,7 @@ interface OrgProfileResponse {
 }
 
 export default function SettingsPage() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery<OrgProfileResponse>({
     queryKey: ["org-current"],
@@ -53,6 +56,9 @@ export default function SettingsPage() {
   const [mode, setMode] = useState<"TEST" | "LIVE">("TEST");
   const [gstin, setGstin] = useState("");
   const [confirmLiveOpen, setConfirmLiveOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteSlugInput, setDeleteSlugInput] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -106,6 +112,28 @@ export default function SettingsPage() {
     saveSettings();
   }
 
+  async function handleDeleteWorkspace() {
+    setDeleting(true);
+    try {
+      const res = await fetch("/api/organizations", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmSlug: deleteSlugInput.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not delete workspace");
+      toast.success("Workspace permanently closed and credentials wiped.");
+      setConfirmDeleteOpen(false);
+      await queryClient.invalidateQueries();
+      router.push("/dashboard/overview");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (isLoading) {
     return <div className="h-64 animate-pulse rounded-xl border border-[#E5E7EB] bg-[#FFFFFF]" />;
   }
@@ -154,10 +182,11 @@ export default function SettingsPage() {
               <div className="space-y-1.5">
                 <Label>Currency</Label>
                 <Select value={currency} onChange={(e) => setCurrency(e.target.value)}>
-                  <option value="INR">INR (₹)</option>
-                  <option value="USD">USD ($)</option>
-                  <option value="EUR">EUR (€)</option>
-                  <option value="GBP">GBP (£)</option>
+                  {Object.values(SUPPORTED_CURRENCIES).map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} ({c.symbol})
+                    </option>
+                  ))}
                 </Select>
               </div>
               <div className="space-y-1.5">
@@ -201,6 +230,91 @@ export default function SettingsPage() {
         loading={saving}
         onConfirm={saveSettings}
       />
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Data Governance &amp; Workspace Lifecycle</CardTitle>
+          <CardDescription>
+            Export your complete non-secret workspace ledger as JSON or permanently close this workspace.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-4">
+            <div>
+              <div className="text-xs font-semibold text-[#172033]">Full Data Export (JSON)</div>
+              <p className="mt-0.5 text-[11px] text-[#64748B]">
+                Downloads customers, invoices, expenses, transactions, payouts, and audit logs. Provider secrets are excluded.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                window.location.href = "/api/organizations/export";
+              }}
+            >
+              <Download className="h-3.5 w-3.5" /> Export JSON
+            </Button>
+          </div>
+
+          {data?.role === "OWNER" && (
+            <div className="space-y-3 rounded-lg border border-[#DC4545]/30 bg-[#FEF2F2] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-[#991B1B]">Delete Workspace</div>
+                  <p className="mt-0.5 text-[11px] text-[#7F1D1D]">
+                    Revokes all API keys, wipes stored provider credentials, disconnects mobile sessions, and closes access.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Workspace
+                </Button>
+              </div>
+              {confirmDeleteOpen && (
+                <div className="space-y-2 border-t border-[#DC4545]/20 pt-3">
+                  <Label className="text-xs text-[#7F1D1D]">
+                    Type <span className="font-mono font-semibold">{data.organization.slug}</span> to confirm deletion
+                  </Label>
+                  <div className="flex flex-wrap gap-2">
+                    <Input
+                      value={deleteSlugInput}
+                      onChange={(e) => setDeleteSlugInput(e.target.value)}
+                      placeholder={data.organization.slug}
+                      className="max-w-xs bg-[#FFFFFF]"
+                    />
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      disabled={deleting || deleteSlugInput.trim() !== data.organization.slug}
+                      onClick={handleDeleteWorkspace}
+                    >
+                      {deleting ? "Deleting..." : "Confirm Permanent Delete"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setConfirmDeleteOpen(false);
+                        setDeleteSlugInput("");
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

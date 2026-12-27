@@ -150,11 +150,21 @@ export interface CreateCollectionRefundResult {
   rawData: Record<string, unknown>;
 }
 
+export interface VerifyCredentialsResult {
+  valid: boolean;
+  accountId?: string;
+  accountName?: string;
+  country?: string;
+  defaultCurrency?: string;
+  error?: string;
+}
+
 export interface ProviderCollectionAdapter {
   readonly providerName: string;
   readonly isSimulated: boolean;
   readonly capabilities: ProviderCapabilities;
 
+  verifyCredentials?(): Promise<VerifyCredentialsResult>;
   createQrCode(input: CreateQrInput): Promise<CreateQrResult>;
   closeQrCode(providerQrId: string): Promise<{ closed: boolean }>;
   createPaymentLink(input: CreateLinkInput): Promise<CreateLinkResult>;

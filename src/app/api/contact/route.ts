@@ -3,6 +3,7 @@ import { z } from "zod";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { logStructured } from "@/lib/audit";
+import { sendOperationalAlert } from "@/lib/monitoring/alerts";
 
 const contactSchema = z.object({
   name: z.string().min(2).max(100),
@@ -25,6 +26,18 @@ export async function POST(req: NextRequest) {
       ticketId,
       company: parsed.company,
       monthlyVolume: parsed.monthlyVolume,
+    });
+
+    void sendOperationalAlert({
+      event: "public.contact_inquiry",
+      severity: "info",
+      title: `New Contact Inquiry (${ticketId})`,
+      message: `${parsed.name} from ${parsed.company} (${parsed.monthlyVolume || "Volume N/A"})`,
+      metadata: {
+        ticketId,
+        email: parsed.email,
+        company: parsed.company,
+      },
     });
 
     return NextResponse.json(

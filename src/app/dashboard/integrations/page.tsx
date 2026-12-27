@@ -47,6 +47,8 @@ export default function IntegrationsPage() {
   const [apiKeyId, setApiKeyId] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
+  const [verifyImmediately, setVerifyImmediately] = useState(true);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const { data, isLoading } = useQuery<IntegrationsResponse>({
@@ -70,6 +72,8 @@ export default function IntegrationsPage() {
           displayName: displayName.trim() || `${provider} (${mode})`,
           mode,
           providerAccountId: accountId.trim(),
+          verifyImmediately:
+            provider === "STRIPE" || provider === "RAZORPAY" ? verifyImmediately : false,
           credentials:
             provider === "CSV" || provider === "MOCK"
               ? undefined
@@ -129,6 +133,43 @@ export default function IntegrationsPage() {
     }
   }
 
+  async function handleVerify(conn: ConnectionItem) {
+    setVerifyingId(conn.id);
+    try {
+      const res = await fetch(`/api/v1/integrations/${conn.id}/verify`, {
+        method: "POST",
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Verification failed");
+      await queryClient.invalidateQueries({ queryKey: ["integrations"] });
+      toast.success(
+        `Verified ${conn.displayName}${json.accountId ? ` (${json.accountId})` : ""}`
+      );
+    } catch (err) {
+      await queryClient.invalidateQueries({ queryKey: ["integrations"] });
+      toast.error(err instanceof Error ? err.message : "Credential verification failed");
+    } finally {
+      setVerifyingId(null);
+    }
+  }
+
+  async function handleStripeOAuth() {
+    try {
+      const res = await fetch("/api/v1/integrations/stripe/oauth/start");
+      const json = await res.json();
+      if (!res.ok || !json.authorizeUrl) {
+        throw new Error(json.error?.message || "Stripe OAuth unavailable");
+      }
+      window.location.href = json.authorizeUrl;
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Stripe OAuth is not configured on this server; paste an API key instead."
+      );
+    }
+  }
+
   const connections = data?.connections ?? [];
 
   return (
@@ -140,9 +181,14 @@ export default function IntegrationsPage() {
             Connect multiple providers per organization. Credentials are encrypted server-side with AES-256-GCM and never exposed to web or mobile clients.
           </p>
         </div>
-        <Button onClick={() => setModalOpen(true)}>
-          <Plus className="mr-1.5 h-4 w-4" /> Connect Provider
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={handleStripeOAuth}>
+            Connect with Stripe (OAuth)
+          </Button>
+          <Button onClick={() => setModalOpen(true)}>
+            <Plus className="mr-1.5 h-4 w-4" /> Connect Provider
+          </Button>
+        </div>
       </div>
 
       {/* Connected Accounts */}
@@ -226,7 +272,18 @@ export default function IntegrationsPage() {
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(conn.provider === "STRIPE" || conn.provider === "RAZORPAY") && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={verifyingId === conn.id}
+                        onClick={() => handleVerify(conn)}
+                      >
+                        <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
+                        {verifyingId === conn.id ? "Verifying..." : "Verify"}
+                      </Button>
+                    )}
                     {conn.provider !== "CSV" && conn.connectionStatus !== "DISCONNECTED" && (
                       <Button variant="secondary" size="sm" onClick={() => handleSync(conn)}>
                         <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Sync Now
@@ -367,6 +424,15 @@ export default function IntegrationsPage() {
                     onChange={(e) => setWebhookSecret(e.target.value)}
                   />
                 </div>
+                <label className="flex items-center gap-2 pt-1 text-xs text-[#475569]">
+                  <input
+                    type="checkbox"
+                    checked={verifyImmediately}
+                    onChange={(e) => setVerifyImmediately(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-[#CBD5E1]"
+                  />
+                  Verify credentials with {provider === "RAZORPAY" ? "Razorpay" : "Stripe"} before saving
+                </label>
               </>
             )}
 

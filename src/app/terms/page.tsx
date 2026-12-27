@@ -41,6 +41,20 @@ export default function TermsOfServicePage() {
               Workspace owners are responsible for managing team roles, revoking unused API keys, protecting encrypted provider credentials, and complying with usage limits associated with their selected subscription tier.
             </p>
           </section>
+
+          <section>
+            <h2 className="text-sm font-semibold text-[#172033]">5. Operator &amp; Support Contact</h2>
+            <p className="mt-2">
+              These Terms govern use of services operated by {process.env.NEXT_PUBLIC_LEGAL_ENTITY_NAME || "NYX Finance"}. Legal notices and support inquiries may be sent to{" "}
+              <a
+                className="font-medium text-[#635BFF] underline"
+                href={`mailto:${process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "support@nyxfinance.app"}`}
+              >
+                {process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "support@nyxfinance.app"}
+              </a>
+              .
+            </p>
+          </section>
         </div>
       </main>
       <PublicFooter />
