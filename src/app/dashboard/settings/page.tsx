@@ -34,7 +34,11 @@ export default function SettingsPage() {
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery<OrgProfileResponse>({
     queryKey: ["org-current"],
-    queryFn: async () => (await fetch("/api/organizations/switch")).json(),
+    queryFn: async () => {
+      const res = await fetch("/api/organizations/switch");
+      if (!res.ok) throw new Error("Failed to load workspace settings");
+      return res.json();
+    },
   });
 
   const { data: capData } = useQuery<{
@@ -145,7 +149,7 @@ export default function SettingsPage() {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (mode === "LIVE" && data?.organization.mode !== "LIVE") {
+    if (mode === "LIVE" && data?.organization?.mode !== "LIVE") {
       setConfirmLiveOpen(true);
       return;
     }
@@ -164,7 +168,7 @@ export default function SettingsPage() {
       if (!res.ok) throw new Error(json?.error?.message || "Could not delete workspace");
       toast.success("Workspace permanently closed and credentials wiped.");
       setConfirmDeleteOpen(false);
-      await queryClient.invalidateQueries();
+      queryClient.removeQueries();
       router.push("/dashboard/overview");
       router.refresh();
     } catch (err) {
@@ -192,7 +196,7 @@ export default function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>Business Profile</CardTitle>
-          <CardDescription>Slug: {data?.organization.slug}</CardDescription>
+          <CardDescription>Slug: {data?.organization?.slug ?? "—"}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -393,7 +397,7 @@ export default function SettingsPage() {
                   <Trash2 className="h-3.5 w-3.5" /> Delete Workspace
                 </Button>
               </div>
-              {confirmDeleteOpen && (
+              {confirmDeleteOpen && data?.organization?.slug && (
                 <div className="space-y-2 border-t border-[#DC4545]/20 pt-3">
                   <Label className="text-xs text-[#7F1D1D]">
                     Type <span className="font-mono font-semibold">{data.organization.slug}</span> to confirm deletion

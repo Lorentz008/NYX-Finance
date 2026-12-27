@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test.describe("NYX Finance Browser E2E Smoke Suite", () => {
   test("public pages and login OAuth UI render cleanly without runtime errors", async ({ page }) => {
     const errors: string[] = [];
-    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("pageerror", (err) => errors.push(`${page.url()} :: ${err.message}`));
 
     for (const path of ["/", "/pricing", "/contact", "/privacy", "/terms"]) {
       const res = await page.goto(path);
@@ -64,8 +64,16 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
 
     await page.getByRole("button", { name: /^Delete Workspace$/i }).click();
     await page.getByPlaceholder(slug).fill(slug);
+    const deleteResPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/organizations") && res.request().method() === "DELETE"
+    );
     await page.getByRole("button", { name: /^Confirm Permanent Delete$/i }).click();
-    await expect(page.getByText(/Workspace permanently closed/i)).toBeVisible({ timeout: 10_000 });
+    const deleteRes = await deleteResPromise;
+    expect(deleteRes.status()).toBe(200);
+    await page.waitForURL(/\/dashboard\/(overview|onboarding)/, {
+      waitUntil: "commit",
+      timeout: 15_000,
+    });
 
     expect(errors).toEqual([]);
   });

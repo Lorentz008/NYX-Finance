@@ -11,13 +11,14 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "pnpm exec next dev -p 3100 -H 127.0.0.1",
-    url: "http://127.0.0.1:3100/api/health",
-    reuseExistingServer: !process.env.CI,
+    command: "rm -rf .next-e2e && pnpm exec next dev -p 3100 -H 127.0.0.1",
+    url: "http://127.0.0.1:3100/",
+    reuseExistingServer: false,
     timeout: 90_000,
     env: {
       NEXTAUTH_URL: "http://127.0.0.1:3100",
       NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3100",
+      NEXT_DIST_DIR: ".next-e2e",
     },
   },
 });
