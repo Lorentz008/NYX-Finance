@@ -244,6 +244,43 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     enabled: Boolean(session?.user),
   });
 
+  const { data: verificationData } = useQuery<{ emailVerified: boolean; email: string | null }>({
+    queryKey: ["email-verification-status"],
+    queryFn: async () => {
+      const res = await fetch("/api/auth/verification-status");
+      if (!res.ok) return { emailVerified: true, email: null };
+      return res.json();
+    },
+    enabled: Boolean(session?.user),
+    staleTime: 60_000,
+  });
+
+  const [resendingVerification, setResendingVerification] = useState(false);
+  const [verifyBannerDismissed, setVerifyBannerDismissed] = useState(false);
+
+  async function handleResendVerification() {
+    setResendingVerification(true);
+    try {
+      const res = await fetch("/api/auth/resend-verification", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not resend email");
+      if (json.alreadyVerified) {
+        await queryClient.invalidateQueries({ queryKey: ["email-verification-status"] });
+        toast.success("Your email is already verified.");
+      } else {
+        toast.success(
+          json.delivered
+            ? "Verification email sent. Check your inbox."
+            : "Verification link generated (configure RESEND_API_KEY for live email delivery)."
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not resend verification email");
+    } finally {
+      setResendingVerification(false);
+    }
+  }
+
   const organizations = useMemo(() => orgData?.organizations ?? [], [orgData?.organizations]);
   const activeOrg = useMemo(
     () =>
@@ -732,6 +769,35 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6">
+          {verificationData &&
+            !verificationData.emailVerified &&
+            !verifyBannerDismissed && (
+              <div className="mb-4 flex flex-col gap-2 rounded-xl border border-[#D97706]/30 bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#92400E] sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <span className="font-semibold">Verify your email address</span>{" "}
+                  ({verificationData.email}) to secure account recovery and workspace alerts.
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={resendingVerification}
+                    onClick={handleResendVerification}
+                  >
+                    {resendingVerification ? "Sending..." : "Resend Verification"}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setVerifyBannerDismissed(true)}
+                    className="rounded p-1 text-[#92400E]/70 hover:text-[#92400E]"
+                    aria-label="Dismiss email verification reminder"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           {activeOrg &&
             !activeOrg.isDemo &&
             !activeOrg.onboardingCompletedAt &&

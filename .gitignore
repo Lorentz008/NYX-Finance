@@ -11,6 +11,8 @@ dist
 next-env.d.ts
 coverage
 .turbo
+test-results
+playwright-report
 
 # Environment files (keep *.example templates trackable)
 .env

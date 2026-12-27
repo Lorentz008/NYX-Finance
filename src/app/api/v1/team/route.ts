@@ -6,6 +6,15 @@ import { handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { assertEntitlementLimit } from "@/lib/billing/entitlements";
 import { recordAuditLog } from "@/lib/audit";
+import { sendTransactionalEmail } from "@/lib/email";
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
 const inviteSchema = z.object({
   email: z.string().email(),
@@ -90,7 +99,16 @@ export async function POST(req: NextRequest) {
         metadata: { email, role: parsed.role },
       });
 
-      return NextResponse.json({ member }, { status: 201 });
+      const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+      const inviteUrl = `${appUrl}/login?email=${encodeURIComponent(email)}`;
+      const emailRes = await sendTransactionalEmail({
+        to: email,
+        subject: `You were added to ${ctx.organization.name} on NYX Finance`,
+        html: `<p>You have been added to <strong>${escapeHtml(ctx.organization.name)}</strong> on NYX Finance with role <strong>${escapeHtml(parsed.role)}</strong>.</p><p><a href="${inviteUrl}">Sign in to NYX Finance</a></p>`,
+        previewUrl: inviteUrl,
+      });
+
+      return NextResponse.json({ member, inviteEmailSent: emailRes.delivered }, { status: 201 });
     }
 
     const invited = await prisma.organizationMember.create({
@@ -112,7 +130,16 @@ export async function POST(req: NextRequest) {
       metadata: { email, role: parsed.role },
     });
 
-    return NextResponse.json({ member: invited }, { status: 201 });
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+    const signupUrl = `${appUrl}/signup?email=${encodeURIComponent(email)}`;
+    const emailRes = await sendTransactionalEmail({
+      to: email,
+      subject: `Invitation to join ${ctx.organization.name} on NYX Finance`,
+      html: `<p>${escapeHtml(ctx.userEmail || "A team administrator")} invited you to join <strong>${escapeHtml(ctx.organization.name)}</strong> on NYX Finance as <strong>${escapeHtml(parsed.role)}</strong>.</p><p><a href="${signupUrl}">Create or sign in to your account to accept</a></p>`,
+      previewUrl: signupUrl,
+    });
+
+    return NextResponse.json({ member: invited, inviteEmailSent: emailRes.delivered }, { status: 201 });
   } catch (err) {
     return handleApiError(err);
   }

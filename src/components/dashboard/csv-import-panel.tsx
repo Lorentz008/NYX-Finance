@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, Upload, Download, AlertCircle, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
+import { CSV_PRESET_TEMPLATES, type CsvPresetTemplate } from "@/lib/integrations/csv/parser";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/input";
@@ -36,7 +37,19 @@ export function CsvImportPanel() {
   const [rawCsv, setRawCsv] = useState("");
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
+  const [selectedPreset, setSelectedPreset] = useState<CsvPresetTemplate | null>(null);
   const [busy, setBusy] = useState(false);
+
+  function downloadSampleCsv(preset: CsvPresetTemplate) {
+    const csvContent = `${preset.sampleHeaders.join(",")}\n`;
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${preset.id}-template.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   const { data } = useQuery<{ imports: ImportedFileItem[] }>({
     queryKey: ["csv-imports"],
@@ -137,6 +150,50 @@ export function CsvImportPanel() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <div className="space-y-2 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
+            Auto-Mapped Provider &amp; Bank Presets
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {CSV_PRESET_TEMPLATES.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => {
+                  setSelectedPreset(preset);
+                  setImportDomain(preset.domain);
+                  setPreview(null);
+                }}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                  selectedPreset?.id === preset.id
+                    ? "border-[#635BFF] bg-[#635BFF]/10 text-[#635BFF]"
+                    : "border-[#E5E7EB] bg-[#FFFFFF] text-[#475569] hover:text-[#172033]"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          {selectedPreset && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] pt-2 text-[11px] text-[#475569]">
+              <span>
+                <strong className="text-[#172033]">{selectedPreset.region}:</strong> {selectedPreset.notes}{" "}
+                <span className="text-[#64748B]">
+                  ({selectedPreset.sampleHeaders.join(", ")})
+                </span>
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => downloadSampleCsv(selectedPreset)}
+              >
+                <Download className="mr-1 h-3 w-3" /> Sample Header CSV
+              </Button>
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">
             <Label htmlFor="csv-domain">Import Domain</Label>

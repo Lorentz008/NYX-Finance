@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Download, Save, ShieldAlert, Trash2 } from "lucide-react";
+import { Download, Save, ShieldAlert, Smartphone, Trash2 } from "lucide-react";
 import { SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,8 @@ export default function SettingsPage() {
   });
 
   const { data: capData } = useQuery<{
+    environmentValid?: boolean;
+    environmentIssues?: string[];
     capabilities: {
       paymentProvider: string;
       liveRazorpayConfigured: boolean;
@@ -47,6 +49,44 @@ export default function SettingsPage() {
     queryKey: ["system-capabilities"],
     queryFn: async () => (await fetch("/api/v1/system/capabilities")).json(),
   });
+
+  const { data: sessionData } = useQuery<{
+    sessions: Array<{
+      id: string;
+      deviceName: string;
+      platform: string;
+      lastUsedAt: string;
+      expiresAt: string;
+    }>;
+    pushDevicesCount: number;
+  }>({
+    queryKey: ["mobile-sessions"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/auth/sessions");
+      if (!res.ok) return { sessions: [], pushDevicesCount: 0 };
+      return res.json();
+    },
+  });
+
+  async function revokeMobileSession(payload: { sessionId?: string; revokeAll?: boolean }) {
+    try {
+      const res = await fetch("/api/v1/auth/sessions", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not revoke session");
+      toast.success(
+        payload.revokeAll
+          ? `Revoked ${json.revokedCount} active mobile session(s)`
+          : "Mobile device session revoked"
+      );
+      await queryClient.invalidateQueries({ queryKey: ["mobile-sessions"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to revoke session");
+    }
+  }
 
   const [name, setName] = useState("");
   const [businessType, setBusinessType] = useState("");
@@ -230,6 +270,83 @@ export default function SettingsPage() {
         loading={saving}
         onConfirm={saveSettings}
       />
+
+      {capData && capData.environmentValid === false && (capData.environmentIssues?.length ?? 0) > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldAlert className="h-4 w-4 text-[#D97706]" /> Server Environment Diagnostics
+            </CardTitle>
+            <CardDescription>
+              Non-secret deployment configuration checks flagged by <code>/api/health</code>.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-[#92400E]">
+              {capData.environmentIssues!.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Smartphone className="h-4 w-4 text-[#635BFF]" /> Active Mobile &amp; Device Sessions
+            </CardTitle>
+            <CardDescription>
+              iOS and Android sessions authenticated via rotating refresh tokens ({sessionData?.pushDevicesCount ?? 0} registered push device(s)).
+            </CardDescription>
+          </div>
+          {(sessionData?.sessions.length ?? 0) > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void revokeMobileSession({ revokeAll: true })}
+            >
+              Revoke All
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent>
+          {(sessionData?.sessions.length ?? 0) === 0 ? (
+            <p className="text-xs text-[#64748B]">
+              No active iOS or Android sessions are currently signed in to your account.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {sessionData!.sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2.5 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-[#172033]">
+                      {s.deviceName} <span className="font-normal text-[#64748B]">({s.platform})</span>
+                    </div>
+                    <div className="text-[11px] text-[#64748B]">
+                      Last active: {new Date(s.lastUsedAt).toLocaleString()} · Expires:{" "}
+                      {new Date(s.expiresAt).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void revokeMobileSession({ sessionId: s.id })}
+                  >
+                    Revoke
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
