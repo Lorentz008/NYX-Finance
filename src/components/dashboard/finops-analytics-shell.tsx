@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
+import { formatMoney } from "@nyx/financial-core";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,6 +14,29 @@ export interface IntelligenceResponse {
   currencyDecimals: number;
   availableCurrencies: string[];
   hasMixedCurrencies: boolean;
+  consolidatedBaseSummary?: {
+    baseCurrency: string;
+    currencyDecimals: number;
+    fxSource: string;
+    fxFetchedAt: string;
+    fxRatesToBaseMicros: Record<string, number>;
+    totalCollectedMinor: number;
+    refundsMinor: number;
+    processingFeesMinor: number;
+    netCollectedMinor: number;
+    settledAmountMinor: number;
+    recordedExpensesMinor: number;
+    estimatedOperatingProfitMinor: number;
+    currencyBreakdown: Array<{
+      currency: string;
+      fxRateToBaseMicros: number;
+      collectedOriginalMinor: number;
+      collectedConvertedBaseMinor: number;
+      refundsConvertedBaseMinor: number;
+      feesConvertedBaseMinor: number;
+      expensesConvertedBaseMinor: number;
+    }>;
+  };
   window: {
     range: string;
     startDate: string | null;
@@ -178,10 +202,48 @@ export function FinOpsAnalyticsShell({
       </div>
 
       {data?.hasMixedCurrencies && currency === "ALL" && (
-        <div className="rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] px-3.5 py-2 text-xs text-[#92400E]">
-          Multiple currencies detected ({data.availableCurrencies.join(", ")}). Showing{" "}
-          <span className="font-semibold">{data.targetCurrency}</span> only — amounts in different
-          currencies are never combined without explicit conversion.
+        <div className="space-y-2 rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
+          <div>
+            Multiple currencies detected ({data.availableCurrencies.join(", ")}). Primary cards below show{" "}
+            <span className="font-semibold">{data.targetCurrency}</span> only — original amounts are never silently mixed.
+          </div>
+          {data.consolidatedBaseSummary && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[#D97706]/20 pt-2 text-[11px] text-[#78350F]">
+              <span className="font-semibold">
+                FX Consolidated ({data.consolidatedBaseSummary.baseCurrency}):
+              </span>
+              <span>
+                Collected{" "}
+                <strong>
+                  {formatMoney(
+                    data.consolidatedBaseSummary.totalCollectedMinor,
+                    data.consolidatedBaseSummary.baseCurrency
+                  )}
+                </strong>
+              </span>
+              <span>
+                Net{" "}
+                <strong>
+                  {formatMoney(
+                    data.consolidatedBaseSummary.netCollectedMinor,
+                    data.consolidatedBaseSummary.baseCurrency
+                  )}
+                </strong>
+              </span>
+              <span>
+                Operating Profit{" "}
+                <strong>
+                  {formatMoney(
+                    data.consolidatedBaseSummary.estimatedOperatingProfitMinor,
+                    data.consolidatedBaseSummary.baseCurrency
+                  )}
+                </strong>
+              </span>
+              <span className="text-[#92400E]/80">
+                ({data.consolidatedBaseSummary.fxSource === "frankfurter_ecb" ? "ECB live reference rates" : "Reference FX rates"})
+              </span>
+            </div>
+          )}
         </div>
       )}
 

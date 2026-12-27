@@ -1,18 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getCurrencyDecimals } from "@nyx/financial-core";
 import { prisma } from "@/lib/prisma";
 import { requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
 import { toCsv } from "@/lib/csv";
 import { formatMoney } from "@/lib/money";
+import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import {
   computeFinancialIntelligence,
   resolveFinOpsDateWindow,
 } from "@/lib/finance/intelligence";
 import { incrementUsageMetric } from "@/lib/billing/entitlements";
 
+function formatMinorPlainDecimal(amountMinor: number, currency: string): string {
+  const decimals = getCurrencyDecimals(currency);
+  if (decimals === 0) return String(Math.trunc(amountMinor));
+  const sign = amountMinor < 0 ? "-" : "";
+  const abs = Math.abs(Math.trunc(amountMinor));
+  const scale = 10 ** decimals;
+  const whole = Math.floor(abs / scale);
+  const frac = String(abs % scale).padStart(decimals, "0");
+  return `${sign}${whole}.${frac}`;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "reports:export");
+    const rl = await enforceRateLimitPolicy("reports_export_org", ctx.organization.id);
+    if (!rl.allowed) return rateLimitExceededResponse(rl);
     const url = new URL(req.url);
     const type = url.searchParams.get("type") || "transactions";
     const format = url.searchParams.get("format") || "csv"; // "csv" | "excel"
@@ -379,6 +394,165 @@ export async function GET(req: NextRequest) {
         ]),
       ];
       csv = toCsv(["Section", "Metric / Breakdown", "Amount", "Currency"], rows);
+    } else if (
+      type === "accounting_quickbooks" ||
+      type === "accounting_xero" ||
+      type === "accounting_zoho" ||
+      type === "accounting_tally"
+    ) {
+      const win = resolveFinOpsDateWindow(range, startDateParam, endDateParam);
+      const dateWhere =
+        win.startDate || win.endDate
+          ? {
+              ...(win.startDate ? { gte: win.startDate } : {}),
+              ...(win.endDate ? { lte: win.endDate } : {}),
+            }
+          : undefined;
+
+      const [txRows, expenseRows] = await Promise.all([
+        prisma.externalTransaction.findMany({
+          where: {
+            organizationId: orgId,
+            status: { in: ["SUCCESSFUL", "REFUNDED", "PARTIALLY_REFUNDED"] },
+            ...(dateWhere ? { transactionDate: dateWhere } : {}),
+          },
+          include: {
+            customer: { select: { email: true, name: true } },
+          },
+          orderBy: { transactionDate: "asc" },
+          take: 10000,
+        }),
+        prisma.expense.findMany({
+          where: {
+            organizationId: orgId,
+            ...(dateWhere ? { expenseDate: dateWhere } : {}),
+          },
+          orderBy: { expenseDate: "asc" },
+          take: 10000,
+        }),
+      ]);
+
+      if (type === "accounting_quickbooks") {
+        // QuickBooks Online Bank / Transaction CSV (Date MM/DD/YYYY, Description, Amount signed)
+        const rows: Array<(string | number)[]> = [
+          ...txRows.map((t) => {
+            const d = t.transactionDate.toISOString().slice(0, 10);
+            const [y, m, day] = d.split("-");
+            const signedNet =
+              t.transactionType === "REFUND" || t.status === "REFUNDED"
+                ? -Math.abs(t.netAmountMinor)
+                : t.netAmountMinor;
+            return [
+              `${m}/${day}/${y}`,
+              `${t.provider.toUpperCase()} ${t.transactionType} ${t.externalTransactionId}${t.customer?.email ? ` (${t.customer.email})` : ""}`,
+              formatMinorPlainDecimal(signedNet, t.currency),
+              t.currency,
+            ];
+          }),
+          ...expenseRows.map((e) => {
+            const d = e.expenseDate.toISOString().slice(0, 10);
+            const [y, m, day] = d.split("-");
+            return [
+              `${m}/${day}/${y}`,
+              `Expense: ${e.vendor} [${e.category}]${e.description ? ` - ${e.description}` : ""}`,
+              formatMinorPlainDecimal(-Math.abs(e.amountMinor), e.currency),
+              e.currency,
+            ];
+          }),
+        ];
+        csv = toCsv(["Date", "Description", "Amount", "Currency"], rows);
+      } else if (type === "accounting_xero") {
+        // Xero Statement CSV (Date, Amount, Payee, Description, Reference, Currency)
+        const rows: Array<(string | number)[]> = [
+          ...txRows.map((t) => {
+            const signedNet =
+              t.transactionType === "REFUND" || t.status === "REFUNDED"
+                ? -Math.abs(t.netAmountMinor)
+                : t.netAmountMinor;
+            return [
+              t.transactionDate.toISOString().slice(0, 10),
+              formatMinorPlainDecimal(signedNet, t.currency),
+              t.customer?.email || t.customer?.name || t.provider.toUpperCase(),
+              `${t.provider.toUpperCase()} ${t.paymentMethod || t.transactionType} (Gross ${formatMinorPlainDecimal(t.grossAmountMinor, t.currency)}, Fee ${formatMinorPlainDecimal(t.feeMinor + t.taxMinor, t.currency)})`,
+              t.externalTransactionId,
+              t.currency,
+            ];
+          }),
+          ...expenseRows.map((e) => [
+            e.expenseDate.toISOString().slice(0, 10),
+            formatMinorPlainDecimal(-Math.abs(e.amountMinor), e.currency),
+            e.vendor,
+            e.description || e.category,
+            e.id,
+            e.currency,
+          ]),
+        ];
+        csv = toCsv(["*Date", "*Amount", "Payee", "Description", "Reference", "Currency"], rows);
+      } else if (type === "accounting_zoho") {
+        // Zoho Books Banking / Expense Import
+        const rows: Array<(string | number)[]> = [
+          ...txRows.map((t) => {
+            const isRefund = t.transactionType === "REFUND" || t.status === "REFUNDED";
+            return [
+              t.transactionDate.toISOString().slice(0, 10),
+              isRefund ? "Refund" : "Customer Payment",
+              `${t.provider.toUpperCase()} - ${t.customer?.email || t.customer?.name || t.externalTransactionId}`,
+              isRefund ? formatMinorPlainDecimal(Math.abs(t.netAmountMinor), t.currency) : "",
+              isRefund ? "" : formatMinorPlainDecimal(Math.max(0, t.netAmountMinor), t.currency),
+              formatMinorPlainDecimal(t.feeMinor + t.taxMinor, t.currency),
+              t.currency,
+              t.externalTransactionId,
+            ];
+          }),
+          ...expenseRows.map((e) => [
+            e.expenseDate.toISOString().slice(0, 10),
+            "Expense",
+            `${e.vendor} (${e.category})`,
+            formatMinorPlainDecimal(Math.abs(e.amountMinor), e.currency),
+            "",
+            formatMinorPlainDecimal(e.taxMinor, e.currency),
+            e.currency,
+            e.id,
+          ]),
+        ];
+        csv = toCsv(
+          ["Date", "Transaction Type", "Payee / Account", "Withdrawals", "Deposits", "Fees / Tax", "Currency", "Reference Number"],
+          rows
+        );
+      } else {
+        // Tally Prime Daybook / Ledger Voucher CSV (DD-MM-YYYY, Voucher Type, Ledger Name, Debit, Credit, Currency, Narration)
+        const toTallyDate = (d: Date) => {
+          const [y, m, day] = d.toISOString().slice(0, 10).split("-");
+          return `${day}-${m}-${y}`;
+        };
+        const rows: Array<(string | number)[]> = [
+          ...txRows.map((t) => {
+            const isRefund = t.transactionType === "REFUND" || t.status === "REFUNDED";
+            return [
+              toTallyDate(t.transactionDate),
+              isRefund ? "Payment" : "Receipt",
+              `${t.provider.toUpperCase()} Clearing Account`,
+              isRefund ? formatMinorPlainDecimal(Math.abs(t.netAmountMinor), t.currency) : "",
+              isRefund ? "" : formatMinorPlainDecimal(Math.max(0, t.netAmountMinor), t.currency),
+              t.currency,
+              `${t.externalTransactionId}${t.externalPayoutRef ? ` UTR:${t.externalPayoutRef}` : ""}`,
+            ];
+          }),
+          ...expenseRows.map((e) => [
+            toTallyDate(e.expenseDate),
+            "Payment",
+            e.category,
+            formatMinorPlainDecimal(Math.abs(e.amountMinor), e.currency),
+            "",
+            e.currency,
+            `${e.vendor}${e.description ? ` - ${e.description}` : ""}`,
+          ]),
+        ];
+        csv = toCsv(
+          ["Voucher Date", "Voucher Type", "Ledger Name", "Debit", "Credit", "Currency", "Narration"],
+          rows
+        );
+      }
     } else {
       baseName = "nyx-report";
       csv = toCsv(["Message"], [["Unsupported report type"]]);

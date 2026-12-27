@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { logStructured } from "@/lib/audit";
-import { redeliverWebhookEvent } from "@/lib/payment-engine/webhooks";
+import { dispatchWebhookEvent, redeliverWebhookEvent } from "@/lib/payment-engine/webhooks";
+import { sendOperationalAlert } from "@/lib/monitoring/alerts";
 import type { deliverWebhookSafely } from "@/lib/security/outbound-webhook";
 import { buildAdapterFromConnection } from "@/lib/integrations/registry";
 import { syncProviderConnectionIncremental } from "@/lib/integrations/sync-runner";
@@ -152,11 +153,20 @@ export async function runScheduledJobs(options?: {
       }
     } catch (err) {
       summary.providerSyncs.failed += 1;
+      const errMsg = err instanceof Error ? err.message.slice(0, 180) : "unknown";
       logStructured("warn", "cron_provider_sync_failed", {
         connectionId: conn.id,
         organizationId: conn.organizationId,
         provider: conn.provider,
-        error: err instanceof Error ? err.message.slice(0, 180) : "unknown",
+        error: errMsg,
+      });
+      await sendOperationalAlert({
+        event: "cron.provider_sync_failed",
+        severity: "warning",
+        title: "Scheduled Provider Sync Failed",
+        message: `Provider ${conn.provider} incremental sync failed: ${errMsg}`,
+        organizationId: conn.organizationId,
+        metadata: { connectionId: conn.id, provider: conn.provider },
       });
     }
   }
@@ -164,13 +174,60 @@ export async function runScheduledJobs(options?: {
   // 3. Auto-reconcile organizations that ingested new records
   for (const orgId of orgsNeedingReconciliation) {
     try {
-      await runOrganizationReconciliation(orgId, null);
+      const run = await runOrganizationReconciliation(orgId, null);
       summary.reconciliationRuns.organizationsProcessed += 1;
+
+      if (run.discrepancyCount > 0) {
+        await prisma.notification.create({
+          data: {
+            organizationId: orgId,
+            eventType: "reconciliation.discrepancy",
+            title: `${run.discrepancyCount} Reconciliation Discrepancy Detected`,
+            message: `Scheduled reconciliation matched ${run.matchedCount}/${run.totalTransactions} transactions with ${run.discrepancyCount} exception(s).`,
+            type: "WARNING",
+            link: "/dashboard/reconciliation",
+          },
+        });
+
+        await dispatchWebhookEvent({
+          organizationId: orgId,
+          eventType: "reconciliation.discrepancy",
+          externalEventId: `recon_disc_${run.id}`,
+          payload: {
+            reconciliationRunId: run.id,
+            totalTransactions: run.totalTransactions,
+            matchedCount: run.matchedCount,
+            discrepancyCount: run.discrepancyCount,
+          },
+          deliver: options?.deliverWebhook,
+        }).catch(() => {});
+
+        await sendOperationalAlert({
+          event: "reconciliation.discrepancy",
+          severity: "warning",
+          title: "Scheduled Reconciliation Discrepancy Detected",
+          message: `Organization ${orgId} recorded ${run.discrepancyCount} discrepancy(ies) across ${run.totalTransactions} transactions.`,
+          organizationId: orgId,
+          metadata: {
+            runId: run.id,
+            matchedCount: run.matchedCount,
+            discrepancyCount: run.discrepancyCount,
+          },
+        });
+      }
     } catch (err) {
       summary.reconciliationRuns.failed += 1;
+      const errMsg = err instanceof Error ? err.message.slice(0, 180) : "unknown";
       logStructured("warn", "cron_reconciliation_failed", {
         organizationId: orgId,
-        error: err instanceof Error ? err.message.slice(0, 180) : "unknown",
+        error: errMsg,
+      });
+      await sendOperationalAlert({
+        event: "cron.reconciliation_failed",
+        severity: "critical",
+        title: "Scheduled Reconciliation Failed",
+        message: `Auto-reconciliation failed: ${errMsg}`,
+        organizationId: orgId,
       });
     }
   }

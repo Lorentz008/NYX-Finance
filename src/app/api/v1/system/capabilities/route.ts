@@ -8,6 +8,8 @@ export async function GET(req: Request) {
     await requireTenantContext(req, "org:read");
     const env = inspectEnvironment();
     return NextResponse.json({
+      environmentValid: env.valid,
+      environmentIssues: env.issues,
       capabilities: env.capabilities,
       // Key ID is safe to share with checkout clients; key secret is NEVER returned
       razorpayPublicKeyId: env.capabilities.liveRazorpayConfigured

@@ -1,8 +1,10 @@
 import {
   SUPPORTED_CURRENCIES,
   COUNTRY_MARKET_PRESETS,
+  TAX_REGIME_PRESETS,
   getCurrencyMetadata,
   getCurrencyDecimals,
+  getTaxRegimeForCountry,
   formatMoney,
   formatCompactMoney,
   parseMajorToMinor,
@@ -14,8 +16,10 @@ import {
 export {
   SUPPORTED_CURRENCIES,
   COUNTRY_MARKET_PRESETS,
+  TAX_REGIME_PRESETS,
   getCurrencyMetadata,
   getCurrencyDecimals,
+  getTaxRegimeForCountry,
   formatMoney,
   formatCompactMoney,
   parseMajorToMinor,

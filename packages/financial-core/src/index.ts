@@ -109,6 +109,86 @@ export const COUNTRY_MARKET_PRESETS: CountryMarketPreset[] = [
   },
 ];
 
+export interface TaxRegimePreset {
+  countryCode: string;
+  taxName: string;
+  defaultRateBps: number;
+  standardRatesBps: number[];
+  notes: string;
+}
+
+export const TAX_REGIME_PRESETS: Record<string, TaxRegimePreset> = {
+  US: {
+    countryCode: "US",
+    taxName: "Sales Tax",
+    defaultRateBps: 825,
+    standardRatesBps: [0, 600, 725, 825, 888],
+    notes: "State and local sales tax rates vary by nexus; verify destination rate.",
+  },
+  GB: {
+    countryCode: "GB",
+    taxName: "VAT",
+    defaultRateBps: 2000,
+    standardRatesBps: [0, 500, 2000],
+    notes: "UK standard VAT rate 20%, reduced 5%, zero-rated 0%.",
+  },
+  IN: {
+    countryCode: "IN",
+    taxName: "GST",
+    defaultRateBps: 1800,
+    standardRatesBps: [0, 500, 1200, 1800, 2800],
+    notes: "India GST slabs (0%, 5%, 12%, 18%, 28%). Services commonly use 18%.",
+  },
+  CA: {
+    countryCode: "CA",
+    taxName: "GST / HST",
+    defaultRateBps: 500,
+    standardRatesBps: [500, 1300, 1500],
+    notes: "Federal GST 5%; harmonized HST applies in participating provinces.",
+  },
+  AU: {
+    countryCode: "AU",
+    taxName: "GST",
+    defaultRateBps: 1000,
+    standardRatesBps: [0, 1000],
+    notes: "Australian standard Goods and Services Tax rate is 10%.",
+  },
+  EU: {
+    countryCode: "EU",
+    taxName: "VAT",
+    defaultRateBps: 1900,
+    standardRatesBps: [0, 700, 1900, 2000, 2100],
+    notes: "Standard EU VAT varies by member state (typically 17%–27%).",
+  },
+  SG: {
+    countryCode: "SG",
+    taxName: "GST",
+    defaultRateBps: 900,
+    standardRatesBps: [0, 900],
+    notes: "Singapore standard GST rate is 9%.",
+  },
+  AE: {
+    countryCode: "AE",
+    taxName: "VAT",
+    defaultRateBps: 500,
+    standardRatesBps: [0, 500],
+    notes: "UAE standard VAT rate is 5%.",
+  },
+};
+
+export function getTaxRegimeForCountry(countryCode: string): TaxRegimePreset {
+  const upper = countryCode.trim().toUpperCase();
+  return (
+    TAX_REGIME_PRESETS[upper] ?? {
+      countryCode: upper || "US",
+      taxName: "Tax",
+      defaultRateBps: 0,
+      standardRatesBps: [0],
+      notes: "Custom regional tax regime.",
+    }
+  );
+}
+
 export function getCurrencyMetadata(currency: string): CurrencyMetadata {
   const upper = currency.trim().toUpperCase();
   return (

@@ -1,8 +1,10 @@
 function sanitizeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
   let str = String(value);
-  // Prevent CSV formula injection in spreadsheet software
-  if (/^[=+\-@\t\r]/.test(str)) {
+  // Allow strict negative numeric literals (e.g. "-20.00") for accounting CSVs,
+  // while neutralizing every formula injection prefix (=, +, -, @, tab, cr).
+  const isPureNegativeNumber = /^-\d+(\.\d+)?$/.test(str);
+  if (!isPureNegativeNumber && /^[=+\-@\t\r]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\n\r]/.test(str)) {

@@ -32,6 +32,7 @@ const serverEnvSchema = z.object({
   OBJECT_STORAGE_SECRET_KEY: z.string().optional().default(""),
   OBJECT_STORAGE_REGION: z.string().optional().default("auto"),
   CRON_SECRET: z.string().optional().default(""),
+  ALERT_WEBHOOK_URL: z.string().optional().default(""),
 });
 
 export interface EnvHealth {
@@ -49,6 +50,7 @@ export interface EnvHealth {
     objectStorageConfigured: boolean;
     distributedRateLimitConfigured: boolean;
     cronConfigured: boolean;
+    operationalAlertingConfigured: boolean;
   };
 }
 
@@ -117,6 +119,7 @@ export function inspectEnvironment(): EnvHealth {
       objectStorageConfigured,
       distributedRateLimitConfigured: isDistributedRateLimitConfigured(),
       cronConfigured: Boolean(process.env.CRON_SECRET?.trim()),
+      operationalAlertingConfigured: Boolean(process.env.ALERT_WEBHOOK_URL?.trim()),
     },
   };
 }

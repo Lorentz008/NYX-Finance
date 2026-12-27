@@ -13,6 +13,7 @@ import {
   Wallet,
   TrendingUp,
   Layers,
+  BookOpen,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,34 @@ const REPORT_TYPES = [
     desc: "Beneficiary payout history, transfer mode, UTRs, and failure statuses.",
     icon: Send,
     supportsWindow: false,
+  },
+  {
+    type: "accounting_quickbooks",
+    title: "QuickBooks Online Import",
+    desc: "Pre-formatted MM/DD/YYYY signed net settlements and expenses ready for QuickBooks Online CSV bank upload.",
+    icon: BookOpen,
+    supportsWindow: true,
+  },
+  {
+    type: "accounting_xero",
+    title: "Xero Bank Statement Export",
+    desc: "Xero *Date/*Amount/Payee/Reference statement template covering payments, refunds, fees, and expenses.",
+    icon: BookOpen,
+    supportsWindow: true,
+  },
+  {
+    type: "accounting_zoho",
+    title: "Zoho Books Ledger Export",
+    desc: "Deposits, withdrawals, processing fees, tax, and reference columns mapped for Zoho Books import.",
+    icon: BookOpen,
+    supportsWindow: true,
+  },
+  {
+    type: "accounting_tally",
+    title: "Tally Prime Voucher Export",
+    desc: "DD-MM-YYYY Receipt and Payment daybook vouchers with clearing accounts, UTRs, and expense ledgers.",
+    icon: BookOpen,
+    supportsWindow: true,
   },
 ];
 

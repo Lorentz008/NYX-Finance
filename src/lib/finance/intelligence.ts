@@ -2,6 +2,11 @@ import type { Prisma } from "@prisma/client";
 import { getCurrencyDecimals } from "@nyx/financial-core";
 import { prisma } from "@/lib/prisma";
 import { syncGatewayPaymentsToUnifiedInbox } from "@/lib/payments/unified-sync";
+import {
+  convertToBaseCurrency,
+  getFxRatesToBase,
+  type FxRatesSnapshot,
+} from "@/lib/finance/fx";
 
 export interface DateWindowResult {
   range: string;
@@ -72,6 +77,7 @@ export async function computeFinancialIntelligence(params: {
   endDate?: string | null;
   provider?: string | null;
   currency?: string | null;
+  fxSnapshot?: FxRatesSnapshot;
 }) {
   await syncGatewayPaymentsToUnifiedInbox(params.organizationId);
 
@@ -376,11 +382,206 @@ export async function computeFinancialIntelligence(params: {
   const matchPercentage =
     reconTotal > 0 ? Math.round(((latestRun?.matchedCount ?? 0) / reconTotal) * 1000) / 10 : 0;
 
+  // Consolidated base-currency view across ALL currencies held by the organization
+  const baseCurrency = params.defaultCurrency.trim().toUpperCase() || "USD";
+  const hasForeignCurrencies = availableCurrencies.some((c) => c !== baseCurrency);
+
+  let consolidatedBaseSummary: {
+    baseCurrency: string;
+    currencyDecimals: 0 | 2 | 3;
+    fxSource: string;
+    fxFetchedAt: string;
+    fxRatesToBaseMicros: Record<string, number>;
+    totalCollectedMinor: number;
+    refundsMinor: number;
+    processingFeesMinor: number;
+    netCollectedMinor: number;
+    settledAmountMinor: number;
+    recordedExpensesMinor: number;
+    estimatedOperatingProfitMinor: number;
+    currencyBreakdown: Array<{
+      currency: string;
+      fxRateToBaseMicros: number;
+      collectedOriginalMinor: number;
+      collectedConvertedBaseMinor: number;
+      refundsConvertedBaseMinor: number;
+      feesConvertedBaseMinor: number;
+      expensesConvertedBaseMinor: number;
+    }>;
+  };
+
+  if (!hasForeignCurrencies && targetCurrency === baseCurrency && !params.fxSnapshot) {
+    consolidatedBaseSummary = {
+      baseCurrency,
+      currencyDecimals: getCurrencyDecimals(baseCurrency),
+      fxSource: "identity",
+      fxFetchedAt: new Date().toISOString(),
+      fxRatesToBaseMicros: { [baseCurrency]: 1_000_000 },
+      totalCollectedMinor,
+      refundsMinor,
+      processingFeesMinor,
+      netCollectedMinor,
+      settledAmountMinor,
+      recordedExpensesMinor: expenseTotalMinor,
+      estimatedOperatingProfitMinor,
+      currencyBreakdown:
+        totalCollectedMinor > 0 || expenseTotalMinor > 0 || refundsMinor > 0
+          ? [
+              {
+                currency: baseCurrency,
+                fxRateToBaseMicros: 1_000_000,
+                collectedOriginalMinor: totalCollectedMinor,
+                collectedConvertedBaseMinor: totalCollectedMinor,
+                refundsConvertedBaseMinor: refundsMinor,
+                feesConvertedBaseMinor: processingFeesMinor,
+                expensesConvertedBaseMinor: expenseTotalMinor,
+              },
+            ]
+          : [],
+    };
+  } else {
+    const fx = params.fxSnapshot ?? (await getFxRatesToBase(baseCurrency));
+    const [allTx, allPayouts, allLegacySettlements, allExpenses] = await Promise.all([
+      prisma.externalTransaction.findMany({
+        where: {
+          organizationId: params.organizationId,
+          ...(providerFilter ? { provider: providerFilter } : {}),
+          ...(dateWhere ? { transactionDate: dateWhere } : {}),
+        },
+        select: {
+          currency: true,
+          transactionType: true,
+          status: true,
+          grossAmountMinor: true,
+          feeMinor: true,
+          taxMinor: true,
+        },
+      }),
+      prisma.externalPayout.findMany({
+        where: {
+          organizationId: params.organizationId,
+          ...(providerFilter ? { provider: providerFilter } : {}),
+          ...(dateWhere ? { createdAt: dateWhere } : {}),
+        },
+        select: { currency: true, settlementStage: true, netAmountMinor: true },
+      }),
+      prisma.settlement.findMany({
+        where: {
+          organizationId: params.organizationId,
+          status: "SETTLED",
+          ...(dateWhere ? { settledAt: dateWhere } : {}),
+        },
+        select: { currency: true, netMinor: true },
+      }),
+      prisma.expense.findMany({
+        where: {
+          organizationId: params.organizationId,
+          ...(dateWhere ? { expenseDate: dateWhere } : {}),
+        },
+        select: { currency: true, amountMinor: true },
+      }),
+    ]);
+
+    const perCurrencyMap = new Map<
+      string,
+      {
+        currency: string;
+        fxRateToBaseMicros: number;
+        collectedOriginalMinor: number;
+        collectedConvertedBaseMinor: number;
+        refundsConvertedBaseMinor: number;
+        feesConvertedBaseMinor: number;
+        expensesConvertedBaseMinor: number;
+      }
+    >();
+
+    const ensureBucket = (curr: string) => {
+      const upper = curr.trim().toUpperCase();
+      let entry = perCurrencyMap.get(upper);
+      if (!entry) {
+        entry = {
+          currency: upper,
+          fxRateToBaseMicros: fx.ratesToBaseMicros[upper] ?? 1_000_000,
+          collectedOriginalMinor: 0,
+          collectedConvertedBaseMinor: 0,
+          refundsConvertedBaseMinor: 0,
+          feesConvertedBaseMinor: 0,
+          expensesConvertedBaseMinor: 0,
+        };
+        perCurrencyMap.set(upper, entry);
+      }
+      return entry;
+    };
+
+    let baseCollected = 0;
+    let baseRefunds = 0;
+    let baseFees = 0;
+    let baseSettled = 0;
+    let baseExpenses = 0;
+
+    for (const tx of allTx) {
+      const curr = tx.currency.toUpperCase();
+      const bucket = ensureBucket(curr);
+      if (tx.transactionType === "REFUND" || tx.status === "REFUNDED") {
+        const conv = convertToBaseCurrency(Math.abs(tx.grossAmountMinor), curr, fx);
+        baseRefunds += conv.convertedAmountMinor;
+        bucket.refundsConvertedBaseMinor += conv.convertedAmountMinor;
+      } else if (
+        tx.transactionType === "PAYMENT" &&
+        (tx.status === "SUCCESSFUL" || tx.status === "PARTIALLY_REFUNDED")
+      ) {
+        const convGross = convertToBaseCurrency(tx.grossAmountMinor, curr, fx);
+        const convFee = convertToBaseCurrency(tx.feeMinor + tx.taxMinor, curr, fx);
+        baseCollected += convGross.convertedAmountMinor;
+        baseFees += convFee.convertedAmountMinor;
+        bucket.collectedOriginalMinor += tx.grossAmountMinor;
+        bucket.collectedConvertedBaseMinor += convGross.convertedAmountMinor;
+        bucket.feesConvertedBaseMinor += convFee.convertedAmountMinor;
+      }
+    }
+
+    for (const p of allPayouts) {
+      if (p.settlementStage === "SETTLEMENT_COMPLETED" || p.settlementStage === "BANK_VERIFIED") {
+        baseSettled += convertToBaseCurrency(p.netAmountMinor, p.currency, fx).convertedAmountMinor;
+      }
+    }
+    if (allPayouts.length === 0) {
+      for (const s of allLegacySettlements) {
+        baseSettled += convertToBaseCurrency(s.netMinor, s.currency, fx).convertedAmountMinor;
+      }
+    }
+
+    for (const e of allExpenses) {
+      const conv = convertToBaseCurrency(e.amountMinor, e.currency, fx);
+      baseExpenses += conv.convertedAmountMinor;
+      const bucket = ensureBucket(e.currency);
+      bucket.expensesConvertedBaseMinor += conv.convertedAmountMinor;
+    }
+
+    const baseNet = baseCollected - baseRefunds - baseFees;
+    consolidatedBaseSummary = {
+      baseCurrency,
+      currencyDecimals: getCurrencyDecimals(baseCurrency),
+      fxSource: fx.source,
+      fxFetchedAt: fx.fetchedAt,
+      fxRatesToBaseMicros: fx.ratesToBaseMicros,
+      totalCollectedMinor: baseCollected,
+      refundsMinor: baseRefunds,
+      processingFeesMinor: baseFees,
+      netCollectedMinor: baseNet,
+      settledAmountMinor: baseSettled,
+      recordedExpensesMinor: baseExpenses,
+      estimatedOperatingProfitMinor: baseNet - baseExpenses,
+      currencyBreakdown: Array.from(perCurrencyMap.values()),
+    };
+  }
+
   return {
     targetCurrency,
     currencyDecimals: getCurrencyDecimals(targetCurrency),
     availableCurrencies,
     hasMixedCurrencies: availableCurrencies.length > 1,
+    consolidatedBaseSummary,
     window: {
       range: window.range,
       startDate: window.startDate?.toISOString() ?? null,

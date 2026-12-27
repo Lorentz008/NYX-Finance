@@ -245,6 +245,13 @@ export const RATE_LIMIT_POLICIES = {
     scopeType: "org",
     failureMode: "fail_closed",
   },
+  reports_export_org: {
+    name: "reports_export_org",
+    limit: 30,
+    windowMs: 60_000,
+    scopeType: "org",
+    failureMode: "fail_closed",
+  },
 
   // Public unauthenticated endpoints (fail-closed per IP)
   public_paylink_view_ip: {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { HttpError } from "@/lib/rbac";
 import { logStructured } from "@/lib/audit";
+import { sendOperationalAlert } from "@/lib/monitoring/alerts";
 
 function firstIpFromHeaderValue(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -152,8 +153,16 @@ export function handleApiError(err: unknown) {
     );
   }
 
+  const errMessage = err instanceof Error ? err.message : "Unknown internal error";
   logStructured("error", "unhandled_api_error", {
-    message: err instanceof Error ? err.message : "Unknown internal error",
+    message: errMessage,
+  });
+
+  void sendOperationalAlert({
+    event: "api.unhandled_error",
+    severity: "critical",
+    title: "Unhandled API 500 Error",
+    message: errMessage,
   });
 
   return NextResponse.json(

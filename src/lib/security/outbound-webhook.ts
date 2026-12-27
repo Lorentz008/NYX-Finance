@@ -375,7 +375,7 @@ export async function validateOutboundWebhookUrl(
   return { url, addresses };
 }
 
-async function defaultPinnedHttpsSender(params: {
+export async function defaultPinnedHttpsSender(params: {
   url: URL;
   pinnedAddresses: DnsAddressRecord[];
   headers: Record<string, string>;
