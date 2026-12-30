@@ -9,11 +9,16 @@ import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-li
 import { generateShortCode } from "@/lib/crypto";
 import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
 import { MockCollectionAdapter } from "@/lib/integrations/mock/adapter";
+import {
+  buildUpiPaymentUri,
+  extractReceivingProfileFromAddress,
+} from "@/lib/payments/upi-and-bank";
 import { recordAuditLog } from "@/lib/audit";
 
 const createQrSchema = z.object({
   title: z.string().trim().min(2).max(100),
   description: z.string().trim().max(250).optional(),
+  channel: z.enum(["PROVIDER", "DIRECT_UPI", "SANDBOX"]).optional(),
   qrType: z
     .enum([
       "STATIC",
@@ -176,6 +181,83 @@ export async function POST(req: NextRequest) {
         resourceType: "QRCode",
         resourceId: qr.id,
         metadata: { provider: qr.provider, qrType: qr.qrType, isSimulated: qr.isSimulated },
+        ipAddress: getClientIp(req),
+      });
+
+      return NextResponse.json({ qrCode: qr }, { status: 201 });
+    }
+
+    if (parsed.channel === "DIRECT_UPI") {
+      if (currency.toUpperCase() !== "INR") {
+        throw new HttpError(
+          400,
+          "UNSUPPORTED_QR_CURRENCY",
+          "Direct Merchant UPI QR codes require INR currency."
+        );
+      }
+
+      const profile = extractReceivingProfileFromAddress(ctx.organization.address);
+      if (!profile.upiEnabled || !profile.upiVpa) {
+        throw new HttpError(
+          400,
+          "UPI_VPA_NOT_CONFIGURED",
+          "Save your business UPI ID (VPA) under Integrations or Workspace Settings before generating direct UPI QR codes."
+        );
+      }
+
+      const refCode =
+        parsed.referenceId?.replace(/[^a-zA-Z0-9_-]/g, "") ||
+        generateShortCode("NYX").toUpperCase();
+      const upiUri = buildUpiPaymentUri({
+        upiVpa: profile.upiVpa,
+        payeeName: profile.upiPayeeName || ctx.organization.name,
+        amountMinor: parsed.amountMinor ?? null,
+        currency: "INR",
+        transactionRef: refCode,
+        transactionNote: parsed.description || parsed.title,
+      });
+
+      const qr = await prisma.qRCode.create({
+        data: {
+          organizationId: ctx.organization.id,
+          customerId: parsed.customerId || null,
+          invoiceId: parsed.invoiceId || null,
+          orderId: parsed.orderId || null,
+          provider: "direct_upi",
+          providerQrId: `upi_${refCode}`,
+          qrType: parsed.qrType,
+          usageMode: parsed.usageMode,
+          mode: ctx.organization.mode,
+          title: parsed.title,
+          description: parsed.description || null,
+          referenceId: refCode,
+          amountMinor: parsed.amountMinor ?? null,
+          currency: "INR",
+          status: "ACTIVE",
+          qrPayload: upiUri,
+          expiresAt: expiresAtDate || null,
+          isSimulated: false,
+          rawData: {
+            upiVpa: profile.upiVpa,
+            upiPayeeName: profile.upiPayeeName || ctx.organization.name,
+            upiUri,
+            referenceCode: refCode,
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      await recordAuditLog({
+        organizationId: ctx.organization.id,
+        actorId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "qr_code.created_direct_upi",
+        resourceType: "QRCode",
+        resourceId: qr.id,
+        metadata: {
+          upiVpa: profile.upiVpa,
+          qrType: qr.qrType,
+          amountMinor: qr.amountMinor,
+        },
         ipAddress: getClientIp(req),
       });
 

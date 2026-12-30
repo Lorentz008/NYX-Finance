@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ReceivingBankCard } from "@/components/dashboard/receiving-bank-card";
 
 interface OrgProfileResponse {
   organization: {
@@ -274,6 +275,8 @@ export default function SettingsPage() {
         loading={saving}
         onConfirm={saveSettings}
       />
+
+      <ReceivingBankCard />
 
       {capData && capData.environmentValid === false && (capData.environmentIssues?.length ?? 0) > 0 && (
         <Card>

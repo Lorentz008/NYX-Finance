@@ -7,11 +7,13 @@ import { handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { generateShortCode } from "@/lib/crypto";
 import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
+import { extractReceivingProfileFromAddress } from "@/lib/payments/upi-and-bank";
 import { recordAuditLog } from "@/lib/audit";
 
 const createLinkSchema = z.object({
   title: z.string().min(2).max(120),
   description: z.string().max(500).optional(),
+  channel: z.enum(["PROVIDER", "DIRECT_BANK_UPI", "SANDBOX"]).optional(),
   amountMinor: z.number().int().positive().max(1_000_000_000),
   currency: currencyCodeSchema.optional(),
   allowPartial: z.boolean().optional().default(false),
@@ -112,11 +114,24 @@ export async function POST(req: NextRequest) {
       providerUrl = remote.providerUrl;
       mode = connection.mode;
       isSimulated = remote.isSimulated;
+    } else if (parsed.channel === "DIRECT_BANK_UPI") {
+      const profile = extractReceivingProfileFromAddress(ctx.organization.address);
+      const upiOk = profile.upiEnabled && Boolean(profile.upiVpa) && currency.toUpperCase() === "INR";
+      const bankOk = profile.bankTransferEnabled && Boolean(profile.bankName);
+      if (!upiOk && !bankOk) {
+        throw new HttpError(
+          400,
+          "RECEIVING_ACCOUNT_REQUIRED",
+          "Configure your business UPI ID (for INR) or receiving bank account under Integrations / Settings first."
+        );
+      }
+      providerName = "direct_bank_upi";
+      isSimulated = false;
     } else if (ctx.organization.mode === "LIVE") {
       throw new HttpError(
         400,
         "PROVIDER_REQUIRED",
-        "Select a connected Razorpay or Stripe provider when creating LIVE payment links."
+        "Select Direct Bank/UPI Receiving or a connected Razorpay/Stripe provider when creating LIVE payment links."
       );
     }
 

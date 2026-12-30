@@ -49,6 +49,18 @@ export async function PUT(req: NextRequest) {
     const parsed = onboardingSchema.parse(body);
 
     const countryPreset = COUNTRY_MARKET_PRESETS.find((c) => c.code === parsed.country);
+    const existingAddr =
+      ctx.organization.address &&
+      typeof ctx.organization.address === "object" &&
+      !Array.isArray(ctx.organization.address)
+        ? (ctx.organization.address as Record<string, unknown>)
+        : {};
+    const mergedAddress = parsed.address
+      ? {
+          ...(existingAddr.receivingProfile ? { receivingProfile: existingAddr.receivingProfile } : {}),
+          ...parsed.address,
+        }
+      : ctx.organization.address ?? undefined;
 
     const updated = await prisma.organization.update({
       where: { id: ctx.organization.id },
@@ -65,7 +77,7 @@ export async function PUT(req: NextRequest) {
         website: parsed.website || null,
         supportEmail: parsed.supportEmail || null,
         phone: parsed.phone || null,
-        address: (parsed.address ?? undefined) as Prisma.InputJsonValue | undefined,
+        address: mergedAddress as Prisma.InputJsonValue | undefined,
         taxIdLabel: parsed.taxIdLabel || null,
         taxIdValue: parsed.taxIdValue || null,
         preferredProviders: parsed.preferredProviders ?? ctx.organization.preferredProviders,

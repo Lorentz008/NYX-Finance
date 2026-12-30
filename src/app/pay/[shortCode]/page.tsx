@@ -3,8 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
-import { CheckCircle2, FlaskConical, Lock, XCircle } from "lucide-react";
+import { CheckCircle2, Copy, FlaskConical, Landmark, Lock, QrCode, Smartphone, XCircle } from "lucide-react";
 import { NyxLogo } from "@/components/brand/nyx-logo";
+import { QrCodeVisual } from "@/components/ui/qr-code-visual";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -24,12 +25,30 @@ interface PublicLinkData {
   status: string;
   customerName: string | null;
   customerEmail: string | null;
+  provider: string;
+  isSimulated: boolean;
   expiresAt: string | null;
   organization: {
     name: string;
     supportEmail: string | null;
     mode: string;
     isDemo: boolean;
+  };
+  receivingChannels?: {
+    upiUri: string | null;
+    upiVpa: string | null;
+    upiPayeeName: string | null;
+    bankTransfer: {
+      bankName: string;
+      accountHolderName: string | null;
+      accountNumber: string | null;
+      ifscOrRoutingCode: string | null;
+      swiftOrBic: string | null;
+      iban: string | null;
+      bankCurrency: string;
+      instructions: string | null;
+      referenceCode: string;
+    } | null;
   };
 }
 
@@ -48,6 +67,10 @@ export default function PublicPaymentLinkPage() {
   const [outcome, setOutcome] = useState<"captured" | "failed">("captured");
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<{ id: string; status: string; amountMinor: number } | null>(null);
+  const [utrReference, setUtrReference] = useState("");
+  const [utrMethod, setUtrMethod] = useState<"UPI" | "BANK_TRANSFER">("UPI");
+  const [utrSubmitting, setUtrSubmitting] = useState(false);
+  const [utrSubmittedId, setUtrSubmittedId] = useState<string | null>(null);
 
   async function loadLink() {
     setLoading(true);
@@ -103,6 +126,37 @@ export default function PublicPaymentLinkPage() {
       toast.error(err instanceof Error ? err.message : "Error processing payment");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleSubmitUtr(e: React.FormEvent) {
+    e.preventDefault();
+    if (!link) return;
+    setUtrSubmitting(true);
+    try {
+      const amountMinor = link.allowPartial
+        ? parseMajorToMinor(partialMajor, link.currency)
+        : Math.max(1, link.amountMinor - link.amountPaidMinor);
+      const res = await fetch(`/api/pay/${shortCode}/submit-utr`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          utrReference: utrReference.trim(),
+          amountMinor,
+          method: utrMethod,
+          payerName: customerName.trim() || undefined,
+          payerEmail: customerEmail.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not submit UTR");
+      setUtrSubmittedId(json.transaction?.utrReference || utrReference.trim());
+      setUtrReference("");
+      toast.success("UTR submitted for merchant verification");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to submit reference");
+    } finally {
+      setUtrSubmitting(false);
     }
   }
 
@@ -195,73 +249,215 @@ export default function PublicPaymentLinkPage() {
           )}
 
           {payable ? (
-            <form onSubmit={handlePay} className="mt-5 space-y-4">
-              {link.allowPartial && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="partialAmt">Payment Amount ({link.currency})</Label>
-                  <Input
-                    id="partialAmt"
-                    value={partialMajor}
-                    onChange={(e) => setPartialMajor(e.target.value)}
-                    required
-                  />
+            <div className="mt-5 space-y-5">
+              {/* Real Direct UPI & Bank Transfer Channels (if configured by merchant) */}
+              {(link.receivingChannels?.upiUri || link.receivingChannels?.bankTransfer) && (
+                <div className="space-y-4 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4">
+                  <div className="text-xs font-semibold text-[#172033]">
+                    Pay Directly to {link.organization.name}
+                  </div>
+
+                  {link.receivingChannels?.upiUri && (
+                    <div className="space-y-3 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#172033]">
+                          <QrCode className="h-4 w-4 text-[#635BFF]" /> Scan with Any UPI App
+                        </span>
+                        <span className="font-mono text-[11px] text-[#64748B]">
+                          {link.receivingChannels.upiVpa}
+                        </span>
+                      </div>
+                      <QrCodeVisual
+                        title={link.title}
+                        qrPayload={link.receivingChannels.upiUri}
+                        size={165}
+                      />
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button asChild size="sm">
+                          <a href={link.receivingChannels.upiUri}>
+                            <Smartphone className="mr-1.5 h-3.5 w-3.5" /> Open UPI App
+                          </a>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(link.receivingChannels?.upiVpa || "");
+                            toast.success("UPI ID copied");
+                          }}
+                        >
+                          <Copy className="mr-1.5 h-3.5 w-3.5" /> Copy UPI ID
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {link.receivingChannels?.bankTransfer && (
+                    <div className="space-y-2 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-4 text-xs">
+                      <div className="flex items-center gap-1.5 font-semibold text-[#172033]">
+                        <Landmark className="h-4 w-4 text-[#635BFF]" /> Bank Transfer Details
+                      </div>
+                      <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
+                        <span className="text-[#64748B]">Beneficiary:</span>
+                        <span className="font-medium text-[#172033]">
+                          {link.receivingChannels.bankTransfer.accountHolderName || link.organization.name}
+                        </span>
+                        <span className="text-[#64748B]">Bank Name:</span>
+                        <span className="font-medium text-[#172033]">
+                          {link.receivingChannels.bankTransfer.bankName}
+                        </span>
+                        {link.receivingChannels.bankTransfer.accountNumber && (
+                          <>
+                            <span className="text-[#64748B]">Account No:</span>
+                            <span className="font-mono font-medium text-[#172033]">
+                              {link.receivingChannels.bankTransfer.accountNumber}
+                            </span>
+                          </>
+                        )}
+                        {link.receivingChannels.bankTransfer.ifscOrRoutingCode && (
+                          <>
+                            <span className="text-[#64748B]">IFSC / Routing:</span>
+                            <span className="font-mono font-medium text-[#172033]">
+                              {link.receivingChannels.bankTransfer.ifscOrRoutingCode}
+                            </span>
+                          </>
+                        )}
+                        {link.receivingChannels.bankTransfer.iban && (
+                          <>
+                            <span className="text-[#64748B]">IBAN:</span>
+                            <span className="font-mono font-medium text-[#172033]">
+                              {link.receivingChannels.bankTransfer.iban}
+                            </span>
+                          </>
+                        )}
+                        {link.receivingChannels.bankTransfer.swiftOrBic && (
+                          <>
+                            <span className="text-[#64748B]">SWIFT / BIC:</span>
+                            <span className="font-mono font-medium text-[#172033]">
+                              {link.receivingChannels.bankTransfer.swiftOrBic}
+                            </span>
+                          </>
+                        )}
+                        <span className="text-[#64748B]">Reference:</span>
+                        <span className="font-mono font-semibold text-[#635BFF]">
+                          {link.receivingChannels.bankTransfer.referenceCode}
+                        </span>
+                      </div>
+                      {link.receivingChannels.bankTransfer.instructions && (
+                        <p className="pt-1 text-[11px] text-[#64748B]">
+                          {link.receivingChannels.bankTransfer.instructions}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Customer UTR Confirmation Submission */}
+                  {utrSubmittedId ? (
+                    <div className="rounded-lg border border-[#16A36A]/30 bg-[#ECFDF5] p-3 text-xs text-[#166534]">
+                      Reference <strong className="font-mono">{utrSubmittedId}</strong> submitted as{" "}
+                      <strong>PENDING</strong> verification. The merchant will confirm once settled in their bank.
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmitUtr} className="space-y-2.5 border-t border-[#E5E7EB] pt-3">
+                      <div className="text-[11px] font-semibold text-[#172033]">
+                        Already paid? Submit UTR / Bank Reference
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <Input
+                          value={utrReference}
+                          onChange={(e) => setUtrReference(e.target.value)}
+                          placeholder="12-digit UTR / Ref #"
+                          className="sm:col-span-2 bg-[#FFFFFF]"
+                          required
+                        />
+                        <Select
+                          value={utrMethod}
+                          onChange={(e) => setUtrMethod(e.target.value as "UPI" | "BANK_TRANSFER")}
+                        >
+                          <option value="UPI">UPI</option>
+                          <option value="BANK_TRANSFER">Bank Transfer</option>
+                        </Select>
+                      </div>
+                      <Button type="submit" size="sm" variant="secondary" disabled={utrSubmitting}>
+                        {utrSubmitting ? "Submitting..." : "Submit Payment Reference"}
+                      </Button>
+                    </form>
+                  )}
                 </div>
               )}
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="cName">Your Name</Label>
-                  <Input
-                    id="cName"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Alex Morgan"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cEmail">Email for Receipt</Label>
-                  <Input
-                    id="cEmail"
-                    type="email"
-                    value={customerEmail}
-                    onChange={(e) => setCustomerEmail(e.target.value)}
-                    placeholder="alex@example.com"
-                  />
-                </div>
-              </div>
+              {/* Simulated Sandbox Checkout (only when link is TEST / simulated) */}
+              {(link.isSimulated || link.organization.mode === "TEST") && (
+                <form onSubmit={handlePay} className="space-y-4">
+                  {link.allowPartial && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="partialAmt">Payment Amount ({link.currency})</Label>
+                      <Input
+                        id="partialAmt"
+                        value={partialMajor}
+                        onChange={(e) => setPartialMajor(e.target.value)}
+                        required
+                      />
+                    </div>
+                  )}
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="method">Payment Method</Label>
-                  <Select id="method" value={method} onChange={(e) => setMethod(e.target.value)}>
-                    <option value="UPI">UPI (Simulated)</option>
-                    <option value="CARD_CREDIT">Credit Card (Simulated)</option>
-                    <option value="CARD_DEBIT">Debit Card (Simulated)</option>
-                    <option value="NET_BANKING">Net Banking (Simulated)</option>
-                    <option value="WALLET">Wallet (Simulated)</option>
-                    <option value="INTERNATIONAL">International (Simulated)</option>
-                  </Select>
-                </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="cName">Your Name</Label>
+                      <Input
+                        id="cName"
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        placeholder="Alex Morgan"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="cEmail">Email for Receipt</Label>
+                      <Input
+                        id="cEmail"
+                        type="email"
+                        value={customerEmail}
+                        onChange={(e) => setCustomerEmail(e.target.value)}
+                        placeholder="alex@example.com"
+                      />
+                    </div>
+                  </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="outcome">Sandbox Outcome</Label>
-                  <Select
-                    id="outcome"
-                    value={outcome}
-                    onChange={(e) => setOutcome(e.target.value as "captured" | "failed")}
-                  >
-                    <option value="captured">Simulate Success (Captured)</option>
-                    <option value="failed">Simulate Failure (Declined)</option>
-                  </Select>
-                </div>
-              </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="method">Payment Method</Label>
+                      <Select id="method" value={method} onChange={(e) => setMethod(e.target.value)}>
+                        <option value="UPI">UPI (Simulated)</option>
+                        <option value="CARD_CREDIT">Credit Card (Simulated)</option>
+                        <option value="CARD_DEBIT">Debit Card (Simulated)</option>
+                        <option value="NET_BANKING">Net Banking (Simulated)</option>
+                        <option value="WALLET">Wallet (Simulated)</option>
+                        <option value="INTERNATIONAL">International (Simulated)</option>
+                      </Select>
+                    </div>
 
-              <Button type="submit" className="w-full" size="lg" disabled={submitting}>
-                {submitting
-                  ? "Processing..."
-                  : `Pay ${link.allowPartial ? `${partialMajor} ${link.currency}` : formatMoney(remainingMinor, link.currency)} (Test Mode)`}
-              </Button>
-            </form>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="outcome">Sandbox Outcome</Label>
+                      <Select
+                        id="outcome"
+                        value={outcome}
+                        onChange={(e) => setOutcome(e.target.value as "captured" | "failed")}
+                      >
+                        <option value="captured">Simulate Success (Captured)</option>
+                        <option value="failed">Simulate Failure (Declined)</option>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <Button type="submit" className="w-full" size="lg" disabled={submitting}>
+                    {submitting
+                      ? "Processing..."
+                      : `Pay ${link.allowPartial ? `${partialMajor} ${link.currency}` : formatMoney(remainingMinor, link.currency)} (Test Mode)`}
+                  </Button>
+                </form>
+              )}
+            </div>
           ) : (
             <div className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4 text-center text-xs text-[#64748B]">
               This payment link is currently <strong className="text-[#172033]">{link.status}</strong> and no longer accepts payments.

@@ -87,6 +87,15 @@ export default function PaymentLinksPage() {
     (c) => c.connectionStatus !== "DISCONNECTED" && c.provider !== "CSV"
   );
 
+  const { data: receivingData } = useQuery<{ upiReady: boolean; bankReady: boolean }>({
+    queryKey: ["receiving-profile"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/receiving-accounts");
+      if (!res.ok) return { upiReady: false, bankReady: false };
+      return res.json();
+    },
+  });
+
   const { data, isLoading } = useQuery<{ paymentLinks: PaymentLinkRow[] }>({
     queryKey: ["payment-links"],
     queryFn: async () => {
@@ -108,6 +117,7 @@ export default function PaymentLinksPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
+      const isDirect = providerConnectionId === "__DIRECT_BANK_UPI__";
       const amountMinor = parseMajorToMinor(amountMajor, currency);
       const res = await fetch("/api/v1/payment-links", {
         method: "POST",
@@ -115,9 +125,11 @@ export default function PaymentLinksPage() {
         body: JSON.stringify({
           title,
           description: description || undefined,
+          channel: isDirect ? "DIRECT_BANK_UPI" : providerConnectionId ? "PROVIDER" : "SANDBOX",
           amountMinor,
           currency,
-          providerConnectionId: providerConnectionId || undefined,
+          providerConnectionId:
+            isDirect || !providerConnectionId ? undefined : providerConnectionId,
           referenceId: referenceId || undefined,
           allowPartial,
           customerName: customerName || undefined,
@@ -339,6 +351,11 @@ export default function PaymentLinksPage() {
                 onChange={(e) => setProviderConnectionId(e.target.value)}
                 className="flex h-9 w-full rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] px-3 text-xs"
               >
+                {(receivingData?.upiReady || receivingData?.bankReady) && (
+                  <option value="__DIRECT_BANK_UPI__">
+                    Direct Bank / UPI Link (Real QR &amp; Bank Details)
+                  </option>
+                )}
                 <option value="">NYX TEST Sandbox (/pay/[shortCode])</option>
                 {activeConnections.map((c) => (
                   <option key={c.id} value={c.id}>

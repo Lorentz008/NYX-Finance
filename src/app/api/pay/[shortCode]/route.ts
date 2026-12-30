@@ -5,6 +5,10 @@ import { HttpError } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { processPaymentLinkAttempt } from "@/lib/payments/payment-link-checkout";
+import {
+  buildUpiPaymentUri,
+  extractReceivingProfileFromAddress,
+} from "@/lib/payments/upi-and-bank";
 
 const payLinkSchema = z.object({
   method: z.enum([
@@ -34,7 +38,7 @@ export async function GET(
       where: { shortCode },
       include: {
         organization: {
-          select: { name: true, supportEmail: true, mode: true, isDemo: true },
+          select: { name: true, supportEmail: true, mode: true, isDemo: true, address: true },
         },
         payments: {
           select: { id: true, amountMinor: true, status: true, method: true, createdAt: true },
@@ -67,10 +71,52 @@ export async function GET(
       data: { clicks: { increment: 1 } },
     });
 
+    const profile = extractReceivingProfileFromAddress(link.organization.address);
+    const remainingMinor = Math.max(0, link.amountMinor - link.amountPaidMinor);
+    const canShowUpi =
+      profile.upiEnabled &&
+      Boolean(profile.upiVpa) &&
+      link.currency.toUpperCase() === "INR" &&
+      remainingMinor > 0;
+
+    const upiUri = canShowUpi
+      ? buildUpiPaymentUri({
+          upiVpa: profile.upiVpa!,
+          payeeName: profile.upiPayeeName || link.organization.name,
+          amountMinor: remainingMinor,
+          currency: "INR",
+          transactionRef: link.shortCode.toUpperCase(),
+          transactionNote: link.title,
+        })
+      : null;
+
+    const { address: _omitAddress, ...safeOrg } = link.organization;
+    void _omitAddress;
+
     return NextResponse.json({
       paymentLink: {
         ...link,
+        organization: safeOrg,
         status,
+        receivingChannels: {
+          upiUri,
+          upiVpa: canShowUpi ? profile.upiVpa : null,
+          upiPayeeName: canShowUpi ? profile.upiPayeeName || link.organization.name : null,
+          bankTransfer:
+            profile.bankTransferEnabled && profile.bankName
+              ? {
+                  bankName: profile.bankName,
+                  accountHolderName: profile.accountHolderName,
+                  accountNumber: profile.accountNumber,
+                  ifscOrRoutingCode: profile.ifscOrRoutingCode,
+                  swiftOrBic: profile.swiftOrBic,
+                  iban: profile.iban,
+                  bankCurrency: profile.bankCurrency,
+                  instructions: profile.instructions,
+                  referenceCode: link.shortCode.toUpperCase(),
+                }
+              : null,
+        },
       },
     });
   } catch (err) {
