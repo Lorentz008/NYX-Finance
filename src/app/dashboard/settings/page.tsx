@@ -305,16 +305,30 @@ export default function SettingsPage() {
               iOS and Android sessions authenticated via rotating refresh tokens ({sessionData?.pushDevicesCount ?? 0} registered push device(s)).
             </CardDescription>
           </div>
-          {(sessionData?.sessions.length ?? 0) > 0 && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => void revokeMobileSession({ revokeAll: true })}
-            >
-              Revoke All
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild type="button" variant="secondary" size="sm">
+              <a
+                href={
+                  process.env.NEXT_PUBLIC_ANDROID_APK_URL ||
+                  "https://expo.dev/accounts/lorentzz/projects/nyx-finance/builds/eb9a6b75-535f-4ad1-a677-f8f5be87df22"
+                }
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Download className="h-3.5 w-3.5" /> Android APK
+              </a>
             </Button>
-          )}
+            {(sessionData?.sessions.length ?? 0) > 0 && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void revokeMobileSession({ revokeAll: true })}
+              >
+                Revoke All
+              </Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           {(sessionData?.sessions.length ?? 0) === 0 ? (

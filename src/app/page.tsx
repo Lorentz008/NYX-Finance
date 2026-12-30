@@ -1,5 +1,7 @@
 import React from "react";
 import Link from "next/link";
+import { SAAS_PLAN_CATALOG, SAAS_PLAN_ORDER } from "@nyx/shared-types";
+import { formatMoney } from "@nyx/financial-core";
 import {
   ArrowRight,
   CreditCard,
@@ -412,64 +414,46 @@ export default function LandingPage() {
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="text-center">
           <span className="text-xs font-semibold uppercase tracking-wider text-[#635BFF]">
-            Transparent Pricing
+            Transparent B2B SaaS Pricing
           </span>
           <h2 className="mt-2 text-2xl font-semibold text-[#172033] sm:text-3xl">
-            Predictable fees as you scale.
+            Flat monthly plans. Zero percentage cut on your revenue.
           </h2>
         </div>
 
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {[
-            {
-              tier: "Developer Sandbox",
-              price: "₹0",
-              sub: "Forever free for testing",
-              features: ["Full MockPaymentProvider", "Unlimited demo transactions", "Webhooks & API logs", "Seeded demo workspace"],
-              cta: "Start free",
-              href: "/signup",
-            },
-            {
-              tier: "Growth Standard",
-              price: "2.0%",
-              sub: "Simulated platform fee schedule",
-              highlight: true,
-              features: ["0% UPI demo tier", "Payment links & subscriptions", "Automated settlement batches", "5-role RBAC & audit logs"],
-              cta: "Launch workspace",
-              href: "/signup",
-            },
-            {
-              tier: "Enterprise Custom",
-              price: "Custom",
-              sub: "For high-volume platforms",
-              features: ["Custom PSP adapter integration", "Dedicated multi-org architecture", "Custom payout workflows", "Priority solutions engineering"],
-              cta: "Contact sales",
-              href: "/contact",
-            },
-          ].map((plan) => (
-            <Card key={plan.tier} className={plan.highlight ? "border-[#635BFF]" : ""}>
-              <CardContent className="flex h-full flex-col justify-between p-6">
-                <div>
-                  <div className="text-sm font-semibold text-[#172033]">{plan.tier}</div>
-                  <div className="nyx-num mt-2.5 text-3xl font-semibold text-[#172033]">
-                    {plan.price}
+        <div className="mt-8 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+          {SAAS_PLAN_ORDER.map((tierKey) => {
+            const plan = SAAS_PLAN_CATALOG[tierKey];
+            const priceLabel =
+              plan.monthlyPriceUsdMinor === 0
+                ? "$0"
+                : formatMoney(plan.monthlyPriceUsdMinor, "USD").replace(/\.00$/, "");
+            return (
+              <Card key={plan.tier} className={plan.featured ? "border-[#635BFF]" : ""}>
+                <CardContent className="flex h-full flex-col justify-between p-6">
+                  <div>
+                    <div className="text-sm font-semibold text-[#172033]">{plan.name}</div>
+                    <div className="nyx-num mt-2.5 text-3xl font-semibold text-[#172033]">
+                      {priceLabel}
+                      <span className="text-xs font-normal text-[#64748B]"> / mo</span>
+                    </div>
+                    <div className="mt-1 text-xs text-[#64748B]">{plan.tagline}</div>
+                    <ul className="mt-5 space-y-2 text-xs text-[#475569]">
+                      {plan.highlights.map((f) => (
+                        <li key={f} className="flex items-center gap-2">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#16A36A]" />
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <div className="text-xs text-[#64748B]">{plan.sub}</div>
-                  <ul className="mt-5 space-y-2 text-xs text-[#475569]">
-                    {plan.features.map((f) => (
-                      <li key={f} className="flex items-center gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[#16A36A]" />
-                        {f}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <Button asChild variant={plan.highlight ? "default" : "secondary"} className="mt-6 w-full">
-                  <Link href={plan.href}>{plan.cta}</Link>
-                </Button>
-              </CardContent>
-            </Card>
-          ))}
+                  <Button asChild variant={plan.featured ? "default" : "secondary"} className="mt-6 w-full">
+                    <Link href="/signup">{plan.tier === "FREE" ? "Start free" : `Choose ${plan.name}`}</Link>
+                  </Button>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       </section>
 

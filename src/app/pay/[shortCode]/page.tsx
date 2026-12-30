@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { formatMoney, parseMajorToMinor } from "@/lib/money";
+import { formatMoney, getCurrencyDecimals, parseMajorToMinor } from "@/lib/money";
 
 interface PublicLinkData {
   id: string;
@@ -59,7 +59,8 @@ export default function PublicPaymentLinkPage() {
       setCustomerName(json.paymentLink.customerName || "");
       setCustomerEmail(json.paymentLink.customerEmail || "");
       const remaining = Math.max(0, json.paymentLink.amountMinor - json.paymentLink.amountPaidMinor);
-      setPartialMajor((remaining / 100).toFixed(2));
+      const dec = getCurrencyDecimals(json.paymentLink.currency);
+      setPartialMajor((remaining / 10 ** dec).toFixed(dec));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load link");
     } finally {
@@ -77,7 +78,7 @@ export default function PublicPaymentLinkPage() {
     if (!link) return;
     setSubmitting(true);
     try {
-      const amountMinor = link.allowPartial ? parseMajorToMinor(partialMajor) : undefined;
+      const amountMinor = link.allowPartial ? parseMajorToMinor(partialMajor, link.currency) : undefined;
       const res = await fetch(`/api/pay/${shortCode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -258,7 +259,7 @@ export default function PublicPaymentLinkPage() {
               <Button type="submit" className="w-full" size="lg" disabled={submitting}>
                 {submitting
                   ? "Processing..."
-                  : `Pay ${link.allowPartial ? partialMajor : (remainingMinor / 100).toFixed(2)} ${link.currency} (Test Mode)`}
+                  : `Pay ${link.allowPartial ? `${partialMajor} ${link.currency}` : formatMoney(remainingMinor, link.currency)} (Test Mode)`}
               </Button>
             </form>
           ) : (

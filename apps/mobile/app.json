@@ -20,7 +20,8 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Scan payment QR codes and upload expense receipts.",
         "NSFaceIDUsageDescription": "Unlock your NYX Finance workspace quickly and securely.",
-        "NSPhotoLibraryUsageDescription": "Attach receipt images to business expenses."
+        "NSPhotoLibraryUsageDescription": "Attach receipt images to business expenses.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {

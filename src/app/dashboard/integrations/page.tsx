@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plug, Plus, ShieldCheck, AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
+import { Plug, Plus, ShieldCheck, AlertCircle, CheckCircle2, RefreshCw, Copy } from "lucide-react";
 import type { ProviderCapabilities } from "@nyx/shared-types";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -271,6 +271,25 @@ export default function IntegrationsPage() {
                         </span>
                       )}
                     </div>
+                    {(conn.provider === "STRIPE" || conn.provider === "RAZORPAY") && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px]">
+                        <span className="font-medium text-[#475569]">Webhook URL:</span>
+                        <code className="truncate font-mono text-[10px] text-[#172033]">
+                          {`${typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/${conn.provider.toLowerCase()}/${conn.id}`}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = `${window.location.origin}/api/webhooks/${conn.provider.toLowerCase()}/${conn.id}`;
+                            void navigator.clipboard.writeText(url);
+                            toast.success("Provider webhook URL copied");
+                          }}
+                          className="ml-auto inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#FFFFFF] px-2 py-0.5 text-[10px] font-medium text-[#475569] hover:text-[#172033]"
+                        >
+                          <Copy className="h-3 w-3" /> Copy
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {(conn.provider === "STRIPE" || conn.provider === "RAZORPAY") && (

@@ -205,7 +205,8 @@ export default function DashboardOverviewPage() {
         }),
       });
       if (!res.ok) throw new Error("Failed to simulate payment");
-      toast.success("Simulated ₹1,499.00 UPI payment captured");
+      const activeCurr = data?.organization?.currency || "USD";
+      toast.success(`Simulated ${formatMoney(149900, activeCurr)} sandbox payment captured`);
       await queryClient.invalidateQueries({ queryKey: ["overview"] });
     } catch {
       toast.error("Could not simulate payment");
@@ -369,6 +370,36 @@ export default function DashboardOverviewPage() {
           <span className="font-semibold">{currency}</span> records without combining different currencies.
         </div>
       )}
+
+      {!data.organization.isDemo &&
+        (f?.successfulCount ?? m.successfulPaymentsCount) === 0 &&
+        (f?.totalCollectedMinor ?? m.grossVolumeMinor) === 0 && (
+          <Card className="border-[#635BFF]/25 bg-[#F8F9FF]">
+            <CardContent className="p-4 sm:p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#172033]">
+                    Quick-Start Your {data.organization.name} Financial OS
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Connect your payment processor or upload a CSV to populate live metrics, reconciliation, and accounting exports.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button asChild size="sm" variant="secondary">
+                    <Link href="/dashboard/onboarding">1. Business Profile</Link>
+                  </Button>
+                  <Button asChild size="sm">
+                    <Link href="/dashboard/integrations">2. Connect Provider / CSV</Link>
+                  </Button>
+                  <Button asChild size="sm" variant="secondary">
+                    <Link href="/dashboard/reports">3. Reports &amp; Exports</Link>
+                  </Button>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
       {/* Unified Primary KPI Strip (4 Core Merchant Metrics) */}
       <div className="grid divide-y divide-[#E5E7EB] overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] shadow-nyx sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4">

@@ -23,6 +23,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
       "/terms",
       "/security",
       "/forgot-password",
+      "/manifest.webmanifest",
     ]) {
       const res = await page.goto(path);
       expect(res?.status()).toBe(200);
@@ -41,7 +42,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
   test("full signup -> all 31 dashboard routes zero-error crawl -> workspace lifecycle", async ({
     page,
   }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(150_000);
     const errors: string[] = [];
     const server500s: string[] = [];
     page.on("pageerror", (err) => errors.push(`${page.url()} :: ${err.message}`));
@@ -55,6 +56,10 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await page.getByLabel(/work email/i).fill(uniqueEmail);
     await page.getByLabel(/password/i).fill("E2EBrowserPass123!");
     await page.getByLabel(/organization \/ business name/i).fill("E2E Global Inc");
+    const demoBox = page.locator('input[type="checkbox"]');
+    if ((await demoBox.count()) > 0 && (await demoBox.isChecked())) {
+      await demoBox.uncheck();
+    }
 
     await page.getByRole("button", { name: /^create account$/i }).click();
     await page.waitForURL(/\/dashboard\/(overview|onboarding)/, { timeout: 20_000 });
@@ -103,6 +108,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     // Verify key Phase 9D-9F interactive elements
     await page.goto("/dashboard/overview");
     await expect(page.getByText(/verify your email address/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Quick-Start Your/i)).toBeVisible({ timeout: 10_000 });
 
     await page.goto("/dashboard/integrations");
     await expect(page.getByRole("button", { name: /connect with stripe/i })).toBeVisible();
@@ -118,6 +124,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
 
     await page.goto("/dashboard/settings");
     await expect(page.getByText(/Active Mobile & Device Sessions/i)).toBeVisible();
+    await expect(page.getByRole("link", { name: /Android APK/i })).toBeVisible();
     await expect(page.getByText(/Full Data Export \(JSON\)/i)).toBeVisible();
 
     const slugText = await page.getByText(/^Slug:/).textContent();
