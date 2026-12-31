@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   CheckCircle2,
   Copy,
+  CreditCard,
   ExternalLink,
   Gem,
   MessageSquare,
@@ -13,7 +14,12 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import { formatMoney, parseMajorToMinor, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
+import {
+  formatMoney,
+  getCurrencyDecimals,
+  parseMajorToMinor,
+  SUPPORTED_CURRENCIES,
+} from "@nyx/financial-core";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -86,6 +92,13 @@ export default function BridalOrdersPage() {
   const [stageFilter, setStageFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [openCreate, setOpenCreate] = useState(false);
+  const [payOrderTarget, setPayOrderTarget] = useState<BridalOrderRow | null>(null);
+  const [instAmountMajor, setInstAmountMajor] = useState("");
+  const [instMethod, setInstMethod] = useState<"UPI" | "BANK_TRANSFER" | "POS_CARD" | "CASH">(
+    "BANK_TRANSFER"
+  );
+  const [instRef, setInstRef] = useState("");
+  const [instStage, setInstStage] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const [clientName, setClientName] = useState("");
@@ -239,6 +252,52 @@ export default function BridalOrdersPage() {
       await queryClient.invalidateQueries({ queryKey: ["bridal-orders"] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not convert to store credit");
+    }
+  }
+
+  function openRecordPaymentModal(o: BridalOrderRow) {
+    const dec = getCurrencyDecimals(o.currency);
+    const defaultVal =
+      o.amountPaidMinor === 0 && o.advanceTargetMinor <= o.pendingMinor
+        ? o.advanceTargetMinor
+        : o.pendingMinor;
+    setPayOrderTarget(o);
+    setInstAmountMajor((defaultVal / 10 ** dec).toFixed(dec));
+    setInstMethod("BANK_TRANSFER");
+    setInstRef("");
+    setInstStage(o.productionStage);
+  }
+
+  async function handleRecordInstallment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!payOrderTarget) return;
+    setSubmitting(true);
+    try {
+      const paymentAmountMinor = parseMajorToMinor(instAmountMajor, payOrderTarget.currency);
+      const res = await fetch("/api/v1/bridal-orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceId: payOrderTarget.id,
+          action: "record_installment",
+          paymentAmountMinor,
+          paymentMethod: instMethod,
+          referenceNumber: instRef.trim() || undefined,
+          productionStage:
+            instStage && instStage !== payOrderTarget.productionStage ? instStage : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Failed to record installment");
+      toast.success(
+        `Recorded ${formatMoney(paymentAmountMinor, payOrderTarget.currency)} installment (${json.invoiceStatus})`
+      );
+      setPayOrderTarget(null);
+      await queryClient.invalidateQueries({ queryKey: ["bridal-orders"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not record installment");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -398,6 +457,15 @@ export default function BridalOrdersPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {o.pendingMinor > 0 && o.invoiceStatus !== "CANCELLED" && (
+                          <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => openRecordPaymentModal(o)}
+                          >
+                            <CreditCard className="mr-1 h-3.5 w-3.5" /> Record Pay
+                          </Button>
+                        )}
                         {o.whatsappUrl && o.pendingMinor > 0 && (
                           <Button asChild size="sm" variant="secondary">
                             <a href={o.whatsappUrl} target="_blank" rel="noreferrer">
@@ -643,6 +711,81 @@ export default function BridalOrdersPage() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(payOrderTarget)} onOpenChange={(v) => !v && setPayOrderTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Record In-Studio Installment</DialogTitle>
+            <DialogDescription>
+              {payOrderTarget
+                ? `${payOrderTarget.clientName} · Balance due ${formatMoney(payOrderTarget.pendingMinor, payOrderTarget.currency)}`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {payOrderTarget && (
+            <form onSubmit={handleRecordInstallment} className="space-y-3.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label>Amount ({payOrderTarget.currency})</Label>
+                  <Input
+                    value={instAmountMajor}
+                    onChange={(e) => setInstAmountMajor(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Collection Rail</Label>
+                  <Select
+                    value={instMethod}
+                    onChange={(e) =>
+                      setInstMethod(
+                        e.target.value as "UPI" | "BANK_TRANSFER" | "POS_CARD" | "CASH"
+                      )
+                    }
+                  >
+                    <option value="BANK_TRANSFER">NEFT / RTGS Bank Transfer</option>
+                    <option value="UPI">In-Store UPI Scan</option>
+                    <option value="POS_CARD">Showroom POS Card Terminal</option>
+                    <option value="CASH">Cash Receipt</option>
+                  </Select>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label>UTR / POS Slip Ref (Optional)</Label>
+                  <Input
+                    value={instRef}
+                    onChange={(e) => setInstRef(e.target.value)}
+                    placeholder="UTR / Auth code"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Update Atelier Stage</Label>
+                  <Select value={instStage} onChange={(e) => setInstStage(e.target.value)}>
+                    {STAGES.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setPayOrderTarget(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={submitting}>
+                  {submitting ? "Recording..." : "Save Payment"}
+                </Button>
+              </div>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
     </div>

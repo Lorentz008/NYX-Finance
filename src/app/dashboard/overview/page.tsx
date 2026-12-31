@@ -186,6 +186,28 @@ export default function DashboardOverviewPage() {
     },
   });
 
+  const { data: coutureRunwayData } = useQuery<{
+    runway: {
+      currency: string;
+      coutureOrderCount: number;
+      totalBookedMinor: number;
+      upfrontCollectedMinor: number;
+      pendingReceivablesMinor: number;
+      averageCogsPercent: number;
+      cogsAlertCount: number;
+      totalResellerSavingsMinor: number;
+      runwayMonthsWithReceivables: number | null;
+      netGstPayableMinor: number;
+    };
+  }>({
+    queryKey: ["couture-runway-overview"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/analytics/couture-runway");
+      if (!res.ok) throw new Error("Failed to load runway snapshot");
+      return res.json();
+    },
+  });
+
   async function handleQuickSimulate() {
     setSimulating(true);
     try {
@@ -332,6 +354,8 @@ export default function DashboardOverviewPage() {
               <option value="ALL">All providers</option>
               <option value="RAZORPAY">Razorpay</option>
               <option value="STRIPE">Stripe</option>
+              <option value="PAYPAL">PayPal</option>
+              <option value="SHOPIFY">Shopify</option>
               <option value="CSV_UPLOAD">CSV Import</option>
               <option value="MOCK">Sandbox Mock</option>
             </Select>
@@ -495,6 +519,62 @@ export default function DashboardOverviewPage() {
             </div>
             <ShieldCheck className="h-4 w-4 text-[#16A36A]" />
           </Link>
+        </div>
+      )}
+
+      {coutureRunwayData?.runway && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] px-4 py-3 text-xs shadow-nyx">
+          <div className="flex flex-wrap items-center gap-6">
+            <div>
+              <div className="text-[11px] font-medium text-[#64748B]">Atelier Couture Orders</div>
+              <div className="nyx-num font-semibold text-[#172033]">
+                {coutureRunwayData.runway.coutureOrderCount} active (
+                {formatMoney(
+                  coutureRunwayData.runway.totalBookedMinor,
+                  coutureRunwayData.runway.currency
+                )}
+                )
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] font-medium text-[#64748B]">Reseller Cut Saved</div>
+              <div className="nyx-num font-semibold text-[#16A36A]">
+                +{formatMoney(
+                  coutureRunwayData.runway.totalResellerSavingsMinor,
+                  coutureRunwayData.runway.currency
+                )}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] font-medium text-[#64748B]">Avg COGS %</div>
+              <div
+                className={`nyx-num font-semibold ${
+                  coutureRunwayData.runway.cogsAlertCount > 0 ? "text-[#DC4545]" : "text-[#172033]"
+                }`}
+              >
+                {coutureRunwayData.runway.averageCogsPercent}%
+                {coutureRunwayData.runway.cogsAlertCount > 0
+                  ? ` (${coutureRunwayData.runway.cogsAlertCount} alert)`
+                  : " (<30% target)"}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] font-medium text-[#64748B]">Runway w/ Milestones</div>
+              <div className="nyx-num font-semibold text-[#635BFF]">
+                {coutureRunwayData.runway.runwayMonthsWithReceivables !== null
+                  ? `${coutureRunwayData.runway.runwayMonthsWithReceivables} mo`
+                  : "No fixed burn logged"}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button asChild size="sm" variant="secondary">
+              <Link href="/dashboard/analytics/profitability">Runway &amp; GST</Link>
+            </Button>
+            <Button asChild size="sm">
+              <Link href="/dashboard/bridal-orders">Bridal Orders →</Link>
+            </Button>
+          </div>
         </div>
       )}
 

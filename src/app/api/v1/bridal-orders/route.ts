@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { formatMoney } from "@nyx/financial-core";
+import { formatMoney, getCurrencyDecimals } from "@nyx/financial-core";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
@@ -75,12 +75,19 @@ const createBridalOrderSchema = z.object({
 
 const patchBridalOrderSchema = z.object({
   invoiceId: z.string().min(1),
-  action: z.enum(["update_stage", "convert_to_store_credit"]).optional().default("update_stage"),
+  action: z
+    .enum(["update_stage", "convert_to_store_credit", "record_installment"])
+    .optional()
+    .default("update_stage"),
   productionStage: z.enum(PRODUCTION_STAGES).optional(),
   measurementsNote: z.string().trim().max(500).optional(),
   stylistName: z.string().trim().max(80).optional(),
   cogsMinor: z.number().int().nonnegative().max(1_000_000_000).optional(),
   storeCreditMinor: z.number().int().positive().max(1_000_000_000).optional(),
+  paymentAmountMinor: z.number().int().positive().max(1_000_000_000).optional(),
+  paymentMethod: z.enum(["UPI", "BANK_TRANSFER", "POS_CARD", "CASH"]).optional().default("BANK_TRANSFER"),
+  referenceNumber: z.string().trim().max(80).optional(),
+  paymentNote: z.string().trim().max(200).optional(),
   notifyClient: z.boolean().optional().default(false),
 });
 
@@ -468,6 +475,162 @@ export async function PATCH(req: NextRequest) {
       !Array.isArray(invoice.billingSnapshot)
         ? { ...(invoice.billingSnapshot as Record<string, unknown>) }
         : {};
+
+    if (parsed.action === "record_installment") {
+      const amountMinor = parsed.paymentAmountMinor;
+      if (!amountMinor || amountMinor <= 0) {
+        throw new HttpError(400, "INVALID_PAYMENT_AMOUNT", "Payment amount must be greater than zero.");
+      }
+
+      const refId =
+        parsed.referenceNumber?.trim() ||
+        `STUDIO-${Date.now().toString(36).toUpperCase()}`;
+
+      const txRes = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id FROM "Invoice"
+          WHERE id = ${invoice.id} AND "organizationId" = ${ctx.organization.id}
+          FOR UPDATE
+        `;
+        const fresh = await tx.invoice.findUnique({ where: { id: invoice.id } });
+        if (!fresh) {
+          throw new HttpError(404, "ORDER_NOT_FOUND", "Bespoke order invoice not found.");
+        }
+        if (fresh.invoiceStatus === "CANCELLED" || fresh.invoiceStatus === "PAID") {
+          throw new HttpError(
+            400,
+            "ORDER_NOT_PAYABLE",
+            `Order is already ${fresh.invoiceStatus.toLowerCase()}.`
+          );
+        }
+
+        const remainingMinor = Math.max(0, fresh.amountMinor - fresh.amountPaidMinor);
+        if (amountMinor > remainingMinor) {
+          throw new HttpError(
+            400,
+            "AMOUNT_EXCEEDS_BALANCE",
+            `Installment exceeds remaining balance of ${formatMoney(remainingMinor, fresh.currency)}.`
+          );
+        }
+
+        const nextPaidMinor = fresh.amountPaidMinor + amountMinor;
+        const nextStatus = nextPaidMinor >= fresh.amountMinor ? "PAID" : "PARTIALLY_PAID";
+
+        const freshSnap =
+          fresh.billingSnapshot &&
+          typeof fresh.billingSnapshot === "object" &&
+          !Array.isArray(fresh.billingSnapshot)
+            ? { ...(fresh.billingSnapshot as Record<string, unknown>) }
+            : {};
+        if (parsed.productionStage) {
+          freshSnap.productionStage = parsed.productionStage;
+        }
+
+        const providerKey =
+          parsed.paymentMethod === "UPI"
+            ? "direct_upi"
+            : parsed.paymentMethod === "BANK_TRANSFER"
+              ? "bank_transfer"
+              : parsed.paymentMethod === "POS_CARD"
+                ? "studio_pos"
+                : "studio_cash";
+
+        const extTx = await tx.externalTransaction.create({
+          data: {
+            organizationId: ctx.organization.id,
+            customerId: fresh.customerId,
+            paymentLinkId: fresh.paymentLinkId,
+            invoiceId: fresh.id,
+            provider: providerKey,
+            sourceType: "MANUAL_UTR",
+            externalTransactionId: refId,
+            externalPaymentId: refId,
+            externalPayoutRef: parsed.referenceNumber?.trim() || refId,
+            transactionType: "PAYMENT",
+            paymentMethod: parsed.paymentMethod,
+            grossAmountMinor: amountMinor,
+            feeMinor: 0,
+            taxMinor: 0,
+            netAmountMinor: amountMinor,
+            currency: fresh.currency,
+            currencyDecimals: getCurrencyDecimals(fresh.currency),
+            status: "SUCCESSFUL",
+            transactionDate: new Date(),
+            reconciliationStatus:
+              parsed.paymentMethod === "CASH" ? "MATCHED" : "UNRECONCILED",
+            isSimulated: fresh.isSimulated,
+            rawData: {
+              recordedByUserId: ctx.userId,
+              paymentNote: parsed.paymentNote || null,
+              source: "studio_installment",
+            } as Prisma.InputJsonValue,
+          },
+        });
+
+        await tx.invoicePayment.create({
+          data: {
+            organizationId: ctx.organization.id,
+            invoiceId: fresh.id,
+            externalTransactionId: extTx.id,
+            allocatedMinor: amountMinor,
+            currency: fresh.currency,
+            note:
+              parsed.paymentNote?.trim() ||
+              `In-studio ${parsed.paymentMethod.replace(/_/g, " ")} (${refId})`,
+          },
+        });
+
+        const updatedInv = await tx.invoice.update({
+          where: { id: fresh.id },
+          data: {
+            amountPaidMinor: nextPaidMinor,
+            invoiceStatus: nextStatus,
+            paidAt: nextStatus === "PAID" ? new Date() : fresh.paidAt,
+            billingSnapshot: freshSnap as Prisma.InputJsonValue,
+          },
+        });
+
+        if (fresh.paymentLinkId) {
+          const link = await tx.paymentLink.findUnique({ where: { id: fresh.paymentLinkId } });
+          if (link) {
+            const linkNextPaid = Math.min(link.amountMinor, link.amountPaidMinor + amountMinor);
+            await tx.paymentLink.update({
+              where: { id: link.id },
+              data: {
+                amountPaidMinor: linkNextPaid,
+                status: linkNextPaid >= link.amountMinor ? "PAID" : "PARTIALLY_PAID",
+              },
+            });
+          }
+        }
+
+        return { updatedInv, extTx, nextPaidMinor, nextStatus };
+      });
+
+      await recordAuditLog({
+        organizationId: ctx.organization.id,
+        actorId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "bridal_order.installment_recorded",
+        resourceType: "Invoice",
+        resourceId: invoice.id,
+        metadata: {
+          amountMinor,
+          paymentMethod: parsed.paymentMethod,
+          referenceNumber: refId,
+          nextStatus: txRes.nextStatus,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      return NextResponse.json({
+        updated: true,
+        invoiceId: invoice.id,
+        amountPaidMinor: txRes.nextPaidMinor,
+        invoiceStatus: txRes.nextStatus,
+        transactionId: txRes.extTx.id,
+      });
+    }
 
     if (parsed.action === "convert_to_store_credit") {
       const creditMinor = parsed.storeCreditMinor ?? invoice.amountPaidMinor;

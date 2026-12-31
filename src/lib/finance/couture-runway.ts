@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { convertToBaseCurrency, getFxRatesToBase } from "@/lib/finance/fx";
 
 export type CoutureSalesChannel =
   | "DIRECT_STUDIO"
@@ -64,6 +65,8 @@ export function computeCoutureUnitEconomics(params: {
 
 export interface CoutureRunwayReport {
   currency: string;
+  hasMixedCurrencies: boolean;
+  fxSource: string;
   coutureOrderCount: number;
   totalBookedMinor: number;
   upfrontCollectedMinor: number;
@@ -76,8 +79,9 @@ export interface CoutureRunwayReport {
   totalResellerSavingsMinor: number;
   totalResellerCommissionPaidMinor: number;
   monthlyFixedBurnMinor: number;
-  runwayMonthsConservative: number | null; // collected - expenses vs monthly fixed burn
-  runwayMonthsWithReceivables: number | null; // (collected + receivables - expenses) vs monthly fixed burn
+  observedBurnMonths: number;
+  runwayMonthsConservative: number | null;
+  runwayMonthsWithReceivables: number | null;
   outputGstMinor: number;
   inputGstCreditMinor: number;
   netGstPayableMinor: number;
@@ -112,13 +116,14 @@ export async function computeCoutureRunwayReport(params: {
   organizationId: string;
   currency: string;
 }): Promise<CoutureRunwayReport> {
+  const baseCurrency = params.currency.trim().toUpperCase() || "INR";
   const since90d = new Date(Date.now() - 90 * 86_400_000);
 
-  const [invoices, recentExpenses, allExpenses] = await Promise.all([
+  const [invoices, allExpenses, fxSnapshot] = await Promise.all([
     prisma.invoice.findMany({
       where: {
         organizationId: params.organizationId,
-        invoiceStatus: { not: "CANCELLED" },
+        invoiceStatus: { notIn: ["DRAFT", "CANCELLED"] },
       },
       select: {
         id: true,
@@ -133,39 +138,70 @@ export async function computeCoutureRunwayReport(params: {
     prisma.expense.findMany({
       where: {
         organizationId: params.organizationId,
-        expenseDate: { gte: since90d },
       },
       select: {
         category: true,
         amountMinor: true,
         taxMinor: true,
+        currency: true,
+        expenseDate: true,
       },
     }),
-    prisma.expense.findMany({
-      where: {
-        organizationId: params.organizationId,
-      },
-      select: {
-        amountMinor: true,
-        taxMinor: true,
-      },
-    }),
+    getFxRatesToBase(baseCurrency),
   ]);
 
-  let fixedBurn90dMinor = 0;
-  for (const exp of recentExpenses) {
-    if (FIXED_OVERHEAD_CATEGORIES.has(exp.category)) {
-      fixedBurn90dMinor += exp.amountMinor;
+  const distinctCurrencies = new Set<string>([baseCurrency]);
+  const toBase = (amountMinor: number, srcCurrency: string): number => {
+    const c = (srcCurrency || baseCurrency).trim().toUpperCase();
+    distinctCurrencies.add(c);
+    if (amountMinor === 0 || c === baseCurrency) return amountMinor;
+    return convertToBaseCurrency(amountMinor, c, fxSnapshot).convertedAmountMinor;
+  };
+
+  let fixedBurn90dBaseMinor = 0;
+  const fixedMonthsObserved = new Set<string>();
+  let inputGstCreditMinor = 0;
+
+  for (const exp of allExpenses) {
+    inputGstCreditMinor += toBase(exp.taxMinor, exp.currency);
+    if (exp.expenseDate >= since90d && FIXED_OVERHEAD_CATEGORIES.has(exp.category)) {
+      fixedBurn90dBaseMinor += toBase(exp.amountMinor, exp.currency);
+      fixedMonthsObserved.add(exp.expenseDate.toISOString().slice(0, 7));
     }
   }
-  const monthlyFixedBurnMinor = Math.round(fixedBurn90dMinor / 3);
-  const inputGstCreditMinor = allExpenses.reduce((sum, e) => sum + e.taxMinor, 0);
+
+  // Divide by distinct active calendar months in trailing 90d window (1..3) for accurate burn rate
+  const observedBurnMonths = Math.max(1, Math.min(3, fixedMonthsObserved.size));
+  const monthlyFixedBurnMinor =
+    fixedBurn90dBaseMinor > 0 ? Math.round(fixedBurn90dBaseMinor / observedBurnMonths) : 0;
+
+  // Also include retained store credits from cancelled bespoke orders
+  const cancelledCreditInvoices = await prisma.invoice.findMany({
+    where: {
+      organizationId: params.organizationId,
+      invoiceStatus: "CANCELLED",
+      billingSnapshot: { path: ["kind"], equals: "BESPOKE_COUTURE" },
+    },
+    select: { currency: true, billingSnapshot: true },
+  });
+
+  let totalStoreCreditMinor = 0;
+  for (const cInv of cancelledCreditInvoices) {
+    const snap =
+      cInv.billingSnapshot &&
+      typeof cInv.billingSnapshot === "object" &&
+      !Array.isArray(cInv.billingSnapshot)
+        ? (cInv.billingSnapshot as Record<string, unknown>)
+        : {};
+    if (typeof snap.storeCreditMinor === "number" && snap.storeCreditMinor > 0) {
+      totalStoreCreditMinor += toBase(snap.storeCreditMinor, cInv.currency);
+    }
+  }
 
   let coutureOrderCount = 0;
   let totalBookedMinor = 0;
   let upfrontCollectedMinor = 0;
   let pendingReceivablesMinor = 0;
-  let totalStoreCreditMinor = 0;
   let trackedCogsCount = 0;
   let totalCogsMinor = 0;
   let totalCogsPreTaxRevenueMinor = 0;
@@ -200,7 +236,13 @@ export async function computeCoutureRunwayReport(params: {
   >();
 
   for (const inv of invoices) {
-    outputGstMinor += inv.taxMinor;
+    const invTaxBase = toBase(inv.taxMinor, inv.currency);
+    const invAmountBase = toBase(inv.amountMinor, inv.currency);
+    const invPaidBase = toBase(inv.amountPaidMinor, inv.currency);
+    const invPendingBase = Math.max(0, invAmountBase - invPaidBase);
+
+    outputGstMinor += invTaxBase;
+
     const snap =
       inv.billingSnapshot &&
       typeof inv.billingSnapshot === "object" &&
@@ -209,29 +251,29 @@ export async function computeCoutureRunwayReport(params: {
         : {};
 
     if (snap.kind !== "BESPOKE_COUTURE") {
-      // Non-couture open invoices still contribute to upcoming cash receivables
-      pendingReceivablesMinor += Math.max(0, inv.amountMinor - inv.amountPaidMinor);
+      pendingReceivablesMinor += invPendingBase;
       continue;
     }
 
     coutureOrderCount += 1;
-    totalBookedMinor += inv.amountMinor;
-    upfrontCollectedMinor += inv.amountPaidMinor;
-    pendingReceivablesMinor += Math.max(0, inv.amountMinor - inv.amountPaidMinor);
+    totalBookedMinor += invAmountBase;
+    upfrontCollectedMinor += invPaidBase;
+    pendingReceivablesMinor += invPendingBase;
 
     if (typeof snap.storeCreditMinor === "number" && snap.storeCreditMinor > 0) {
-      totalStoreCreditMinor += snap.storeCreditMinor;
+      totalStoreCreditMinor += toBase(snap.storeCreditMinor, inv.currency);
     }
 
     const salesChannel =
       typeof snap.salesChannel === "string" ? snap.salesChannel : "DIRECT_STUDIO";
-    const cogsMinorInput = typeof snap.cogsMinor === "number" ? snap.cogsMinor : 0;
+    const cogsMinorInput =
+      typeof snap.cogsMinor === "number" ? toBase(snap.cogsMinor, inv.currency) : 0;
     const commissionBpsInput =
       typeof snap.resellerCommissionBps === "number" ? snap.resellerCommissionBps : null;
 
     const econ = computeCoutureUnitEconomics({
-      totalMinor: inv.amountMinor,
-      taxMinor: inv.taxMinor,
+      totalMinor: invAmountBase,
+      taxMinor: invTaxBase,
       cogsMinor: cogsMinorInput,
       salesChannel,
       resellerCommissionBps: commissionBpsInput,
@@ -257,8 +299,8 @@ export async function computeCoutureRunwayReport(params: {
       savingsMinor: 0,
     };
     ch.orderCount += 1;
-    ch.bookedMinor += inv.amountMinor;
-    ch.collectedMinor += inv.amountPaidMinor;
+    ch.bookedMinor += invAmountBase;
+    ch.collectedMinor += invPaidBase;
     ch.cogsMinor += econ.cogsMinor;
     ch.commissionMinor += econ.resellerCommissionMinor;
     ch.savingsMinor += econ.resellerSavingsMinor;
@@ -279,8 +321,8 @@ export async function computeCoutureRunwayReport(params: {
       netMarginMinor: 0,
     };
     tr.orderCount += 1;
-    tr.bookedMinor += inv.amountMinor;
-    tr.collectedMinor += inv.amountPaidMinor;
+    tr.bookedMinor += invAmountBase;
+    tr.collectedMinor += invPaidBase;
     tr.cogsMinor += econ.cogsMinor;
     tr.netMarginMinor += econ.estimatedNetProfitMinor;
     trunkMap.set(tag, tr);
@@ -306,7 +348,9 @@ export async function computeCoutureRunwayReport(params: {
       : null;
 
   return {
-    currency: params.currency,
+    currency: baseCurrency,
+    hasMixedCurrencies: distinctCurrencies.size > 1,
+    fxSource: fxSnapshot.source,
     coutureOrderCount,
     totalBookedMinor,
     upfrontCollectedMinor,
@@ -319,6 +363,7 @@ export async function computeCoutureRunwayReport(params: {
     totalResellerSavingsMinor,
     totalResellerCommissionPaidMinor,
     monthlyFixedBurnMinor,
+    observedBurnMonths,
     runwayMonthsConservative,
     runwayMonthsWithReceivables,
     outputGstMinor,

@@ -521,10 +521,11 @@ export async function GET(req: NextRequest) {
           rows
         );
       } else if (type === "accounting_gst_summary") {
-        // Indirect Tax / GST Invoice & Expense Register CSV
+        // Indirect Tax / GST Invoice & Expense Register CSV (excludes draft/cancelled voided invoices)
         const invoices = await prisma.invoice.findMany({
           where: {
             organizationId: orgId,
+            invoiceStatus: { notIn: ["DRAFT", "CANCELLED"] },
             ...(dateWhere ? { issueDate: dateWhere } : {}),
           },
           include: {
@@ -537,8 +538,12 @@ export async function GET(req: NextRequest) {
 
         const rows: Array<(string | number)[]> = [
           ...invoices.map((inv) => {
-            const outputTaxMinor = inv.items.reduce((sum: number, i) => sum + i.taxMinor, 0);
-            const taxableMinor = Math.max(0, inv.amountMinor - outputTaxMinor);
+            const itemTaxSum = inv.items.reduce((sum: number, i) => sum + i.taxMinor, 0);
+            const outputTaxMinor = inv.taxMinor > 0 ? inv.taxMinor : itemTaxSum;
+            const taxableMinor =
+              inv.subtotalMinor > 0
+                ? inv.subtotalMinor
+                : Math.max(0, inv.amountMinor - outputTaxMinor);
             return [
               "Output Tax (Invoice)",
               inv.issueDate.toISOString().slice(0, 10),

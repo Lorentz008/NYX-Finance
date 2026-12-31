@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   extractWhitelabelConfigFromAddress,
@@ -48,10 +49,13 @@ export async function findOrganizationByCustomDomain(rawHost: string | null | un
   const host = normalizeDomainHost(rawHost);
   if (!host || isPlatformHost(host)) return null;
 
-  const orgs = await prisma.organization.findMany({
+  const org = await prisma.organization.findFirst({
     where: {
       deletedAt: null,
-      address: { not: undefined },
+      address: {
+        path: ["whitelabelConfig", "customDomain"],
+        equals: host,
+      } as Prisma.JsonFilter,
     },
     select: {
       id: true,
@@ -60,20 +64,18 @@ export async function findOrganizationByCustomDomain(rawHost: string | null | un
       supportEmail: true,
       address: true,
     },
-    take: 250,
   });
 
-  for (const org of orgs) {
-    const branding = extractWhitelabelConfigFromAddress(org.address);
-    if (branding.enabled && branding.customDomain === host) {
-      return {
-        id: org.id,
-        name: branding.brandDisplayName || org.name,
-        slug: org.slug,
-        supportEmail: org.supportEmail,
-        branding,
-      };
-    }
+  if (!org) return null;
+  const branding = extractWhitelabelConfigFromAddress(org.address);
+  if (branding.enabled && branding.customDomain === host) {
+    return {
+      id: org.id,
+      name: branding.brandDisplayName || org.name,
+      slug: org.slug,
+      supportEmail: org.supportEmail,
+      branding,
+    };
   }
   return null;
 }

@@ -95,7 +95,9 @@ describe("Phase 9N — Runway Forecasting, GST ITC & Store Credit (PostgreSQL)",
     });
     ownerToken = session.accessToken;
 
-    // Seed fixed overhead (rent + artisan salaries across 90 days) with input GST ITC
+    // Seed fixed overhead across 2 distinct months so monthlyFixedBurnMinor = ₹1,50,000/mo
+    const lastMonthDate = new Date();
+    lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
     await prisma.expense.createMany({
       data: [
         {
@@ -111,10 +113,10 @@ describe("Phase 9N — Runway Forecasting, GST ITC & Store Credit (PostgreSQL)",
           organizationId: org.id,
           vendor: "Karigar Embroidery Payroll",
           category: "SALARIES",
-          amountMinor: 15_000_000, // ₹1,50,000 -> total 90d burn ₹3,00,000 => ₹1,00,000/mo fixed burn
+          amountMinor: 15_000_000, // ₹1,50,000 in previous month => 2 active months = ₹1,50,000/mo
           taxMinor: 0,
           currency: "INR",
-          expenseDate: new Date(),
+          expenseDate: lastMonthDate,
         },
       ],
     });
@@ -153,35 +155,98 @@ describe("Phase 9N — Runway Forecasting, GST ITC & Store Credit (PostgreSQL)",
     expect(res1.status).toBe(201);
     const inv1Id = (await res1.json()).order.id as string;
 
-    // Simulate client paid ₹1,00,000 upfront advance on invoice 1
-    const inv1 = await prisma.invoice.update({
+    // Simulate client paid ₹1,00,000 in-studio installment via atomic record_installment
+    const instRes = await patchBridalOrder(
+      jsonReq(
+        "http://localhost:3000/api/v1/bridal-orders",
+        "PATCH",
+        {
+          invoiceId: inv1Id,
+          action: "record_installment",
+          paymentAmountMinor: 10_000_000,
+          paymentMethod: "BANK_TRANSFER",
+          referenceNumber: "HDFCN99123456",
+          productionStage: "EMBROIDERY",
+        },
+        ownerToken
+      )
+    );
+    expect(instRes.status).toBe(200);
+    expect((await instRes.json()).invoiceStatus).toBe("PARTIALLY_PAID");
+
+    // Overpayment attempt > remaining balance must be rejected cleanly
+    const overPayRes = await patchBridalOrder(
+      jsonReq(
+        "http://localhost:3000/api/v1/bridal-orders",
+        "PATCH",
+        {
+          invoiceId: inv1Id,
+          action: "record_installment",
+          paymentAmountMinor: 20_000_000,
+          paymentMethod: "UPI",
+        },
+        ownerToken
+      )
+    );
+    expect(overPayRes.status).toBe(400);
+
+    const inv1 = await prisma.invoice.findUniqueOrThrow({
       where: { id: inv1Id },
-      data: { amountPaidMinor: 10_000_000, invoiceStatus: "PARTIALLY_PAID" },
-      select: { customerId: true },
+      select: { customerId: true, paymentLinkId: true },
     });
+    const linkedPayLink = await prisma.paymentLink.findUnique({
+      where: { id: inv1.paymentLinkId! },
+    });
+    expect(linkedPayLink?.amountPaidMinor).toBe(10_000_000);
+    expect(linkedPayLink?.status).toBe("PARTIALLY_PAID");
+
+    // Add an NRI USD Couture Order ($2,000) to confirm FX conversion into INR base currency (no cents+paise bug!)
+    const usdOrderRes = await createBridalOrder(
+      jsonReq(
+        "http://localhost:3000/api/v1/bridal-orders",
+        "POST",
+        {
+          clientName: "Priya NYC",
+          clientEmail: "priya.nyc@example.com",
+          garmentTitle: "Custom Gold Crystal Lehenga",
+          currency: "USD",
+          totalAmountMinor: 200_000, // $2,000.00
+          cogsMinor: 50_000, // $500.00 (25%)
+          salesChannel: "SHOPIFY_D2C",
+          trunkShowTag: "NYC Trunk Show",
+          taxRateBps: 0,
+          channel: "DIRECT_BANK_UPI",
+        },
+        ownerToken
+      )
+    );
+    expect(usdOrderRes.status).toBe(201);
 
     const listRes = await getBridalOrders(
-      jsonReq("http://localhost:3000/api/v1/bridal-orders", "GET", undefined, ownerToken)
+      jsonReq("http://localhost:3000/api/v1/bridal-orders?search=Zoya", "GET", undefined, ownerToken)
     );
     const listJson = await listRes.json();
     expect(listJson.orders[0].cogsPercent).toBe(35);
     expect(listJson.orders[0].exceedsCogsCeiling).toBe(true);
     expect(listJson.orders[0].resellerSavingsMinor).toBe(7_000_000);
+    expect(listJson.orders[0].productionStage).toBe("EMBROIDERY");
 
-    // Check Runway Analytics API
+    // Check Runway Analytics API with FX normalization across INR + USD
     const runwayRes = await getCoutureRunway(
       jsonReq("http://localhost:3000/api/v1/analytics/couture-runway", "GET", undefined, ownerToken)
     );
     expect(runwayRes.status).toBe(200);
     const { runway } = await runwayRes.json();
-    expect(runway.coutureOrderCount).toBe(1);
+    expect(runway.coutureOrderCount).toBe(2);
+    expect(runway.hasMixedCurrencies).toBe(true);
+    expect(runway.totalBookedMinor).toBeGreaterThan(23_600_000 + 10_000_000); // $2,000 converted to INR > ₹1L
     expect(runway.cogsAlertCount).toBe(1);
-    expect(runway.monthlyFixedBurnMinor).toBe(10_000_000); // ₹1,00,000/mo
-    expect(runway.runwayMonthsConservative).toBe(1); // ₹1,00,000 paid / ₹1,00,000 burn = 1.0 mo
-    expect(runway.runwayMonthsWithReceivables).toBe(2.4); // ₹2,36,000 / ₹1,00,000 = 2.4 mo
+    expect(runway.monthlyFixedBurnMinor).toBe(15_000_000); // ₹1,50,000/mo across 2 distinct months
+    expect(runway.observedBurnMonths).toBe(2);
     expect(runway.inputGstCreditMinor).toBe(2_288_136);
     expect(runway.netGstPayableMinor).toBe(runway.outputGstMinor - 2_288_136);
-    expect(runway.trunkShowBreakdown[0].eventTag).toBe("London Trunk Show");
+    expect(runway.trunkShowBreakdown.some((t: { eventTag: string }) => t.eventTag === "London Trunk Show")).toBe(true);
+    expect(runway.trunkShowBreakdown.some((t: { eventTag: string }) => t.eventTag === "NYC Trunk Show")).toBe(true);
 
     // Convert paid deposit into non-refundable Bespoke Store Credit instead of raw cash refund
     const creditRes = await patchBridalOrder(
