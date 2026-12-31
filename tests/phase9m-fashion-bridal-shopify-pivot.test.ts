@@ -1,9 +1,13 @@
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { issueMobileSession } from "@/lib/auth-mobile";
+import {
+  CSV_PRESET_TEMPLATES,
+  suggestColumnMapping,
+} from "@/lib/integrations/csv/parser";
 import {
   parseShopifyDecimalToMinor,
   verifyShopifyWebhookHmac,
@@ -13,10 +17,12 @@ import {
   PATCH as patchBridalOrder,
   POST as createBridalOrder,
 } from "@/app/api/v1/bridal-orders/route";
+import { GET as getPublicPayLink } from "@/app/api/pay/[shortCode]/route";
 import {
   GET as getShopifyConfig,
   PUT as putShopifyConfig,
 } from "@/app/api/v1/integrations/shopify/route";
+import { POST as syncShopifyOrders } from "@/app/api/v1/integrations/shopify/sync/route";
 import { POST as shopifyWebhook } from "@/app/api/webhooks/shopify/[orgSlug]/route";
 
 function jsonReq(url: string, method: string, body?: unknown, token?: string) {
@@ -42,12 +48,20 @@ describe("Phase 9M — Fashion & Couture Unit Tests", () => {
     );
     expect(parseShopifyDecimalToMinor("245000.50", "INR")).toBe(24_500_050);
     expect(parseShopifyDecimalToMinor("5000", "JPY")).toBe(5000);
+
+    const nykaaPreset = CSV_PRESET_TEMPLATES.find((p) => p.id === "nykaa_fashion_settlement");
+    expect(nykaaPreset).toBeDefined();
+    const mapped = suggestColumnMapping(nykaaPreset!.sampleHeaders, "SETTLEMENTS");
+    expect(mapped.externalPayoutRef).toBe("UTR Number");
+    expect(mapped.net).toBe("Net Payable");
+    expect(mapped.fee).toBe("Commission");
   });
 });
 
 describe("Phase 9M — Bespoke Bridal Orders & Shopify Webhook PostgreSQL Integration", () => {
   const createdOrgIds: string[] = [];
   const createdUserIds: string[] = [];
+  const origFetch = globalThis.fetch;
   let ownerToken = "";
   let orgId = "";
   let orgSlug = "";
@@ -105,6 +119,10 @@ describe("Phase 9M — Bespoke Bridal Orders & Shopify Webhook PostgreSQL Integr
       platform: "vitest",
     });
     ownerToken = session.accessToken;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = origFetch;
   });
 
   afterAll(async () => {
@@ -168,6 +186,16 @@ describe("Phase 9M — Bespoke Bridal Orders & Shopify Webhook PostgreSQL Integr
     );
     expect(patchRes.status).toBe(200);
     expect((await patchRes.json()).snapshot.productionStage).toBe("TRIAL_FITTING");
+
+    const pubRes = await getPublicPayLink(
+      new NextRequest(`http://localhost:3000/api/pay/${createJson.order.payShortCode}`),
+      { params: Promise.resolve({ shortCode: createJson.order.payShortCode }) }
+    );
+    expect(pubRes.status).toBe(200);
+    const pubJson = await pubRes.json();
+    expect(pubJson.paymentLink.invoiceSummary.kind).toBe("BESPOKE_COUTURE");
+    expect(pubJson.paymentLink.invoiceSummary.productionStage).toBe("TRIAL_FITTING");
+    expect(pubJson.paymentLink.invoiceSummary.skuReference).toBe("PDP-LEH-108");
   });
 
   it("saves encrypted Shopify webhook secret and ingests HMAC-verified orders & refunds cleanly", async () => {
@@ -180,6 +208,7 @@ describe("Phase 9M — Bespoke Bridal Orders & Shopify Webhook PostgreSQL Integr
           enabled: true,
           storeDomain: "couture.myshopify.com",
           webhookSecret: shopifySecret,
+          adminAccessToken: "shpat_live_admin_tok_9m",
         },
         ownerToken
       )
@@ -187,6 +216,7 @@ describe("Phase 9M — Bespoke Bridal Orders & Shopify Webhook PostgreSQL Integr
     expect(putRes.status).toBe(200);
     const putJson = await putRes.json();
     expect(putJson.shopify.enabled).toBe(true);
+    expect(putJson.shopify.hasAdminToken).toBe(true);
     expect(putJson.shopify.webhookUrl).toContain(`/api/webhooks/shopify/${orgSlug}`);
 
     const getRes = await getShopifyConfig(
@@ -271,5 +301,47 @@ describe("Phase 9M — Bespoke Bridal Orders & Shopify Webhook PostgreSQL Integr
       { params: Promise.resolve({ orgSlug }) }
     );
     expect((await whRes2.json()).duplicate).toBe(true);
+
+    // Historical Shopify Admin API order backfill
+    globalThis.fetch = vi.fn(async (url: RequestInfo | URL) => {
+      expect(String(url)).toContain("couture.myshopify.com/admin/api/");
+      return new Response(
+        JSON.stringify({
+          orders: [
+            {
+              id: 889900112,
+              name: "#PDP-4425",
+              email: "backfill@example.com",
+              currency: "INR",
+              total_price: "95000.00",
+              total_tax: "10178.57",
+              financial_status: "paid",
+              payment_gateway_names: ["razorpay"],
+              customer: { first_name: "Tara", last_name: "Singhal", email: "backfill@example.com" },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }) as unknown as typeof fetch;
+
+    const syncRes = await syncShopifyOrders(
+      jsonReq("http://localhost:3000/api/v1/integrations/shopify/sync", "POST", {}, ownerToken)
+    );
+    expect(syncRes.status).toBe(200);
+    const syncJson = await syncRes.json();
+    expect(syncJson.importedCount).toBe(1);
+
+    const syncedTx = await prisma.externalTransaction.findUnique({
+      where: {
+        organizationId_provider_externalTransactionId: {
+          organizationId: orgId,
+          provider: "shopify",
+          externalTransactionId: "shopify_order_889900112",
+        },
+      },
+    });
+    expect(syncedTx?.grossAmountMinor).toBe(9_500_000);
+    expect(syncedTx?.sourceType).toBe("API_SYNC");
   });
 });

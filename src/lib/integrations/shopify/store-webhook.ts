@@ -6,6 +6,8 @@ export interface ShopifyConfig {
   enabled: boolean;
   storeDomain: string | null;
   webhookSecretEncrypted: string | null;
+  adminAccessTokenEncrypted: string | null;
+  lastSyncedAt: string | null;
   updatedAt: string | null;
 }
 
@@ -13,6 +15,7 @@ export const shopifyConfigInputSchema = z.object({
   enabled: z.boolean().default(true),
   storeDomain: z.string().trim().max(200).optional().nullable(),
   webhookSecret: z.string().trim().max(250).optional().nullable(),
+  adminAccessToken: z.string().trim().max(250).optional().nullable(),
 });
 
 export function normalizeShopifyConfig(raw: unknown): ShopifyConfig {
@@ -23,10 +26,13 @@ export function normalizeShopifyConfig(raw: unknown): ShopifyConfig {
   const str = (k: string) =>
     typeof obj[k] === "string" && obj[k].trim() ? obj[k].trim() : null;
   const secret = str("webhookSecretEncrypted");
+  const adminTok = str("adminAccessTokenEncrypted");
   return {
-    enabled: Boolean(obj.enabled && secret),
+    enabled: Boolean(obj.enabled && (secret || adminTok)),
     storeDomain: str("storeDomain")?.toLowerCase() || null,
     webhookSecretEncrypted: secret,
+    adminAccessTokenEncrypted: adminTok,
+    lastSyncedAt: str("lastSyncedAt"),
     updatedAt: str("updatedAt"),
   };
 }

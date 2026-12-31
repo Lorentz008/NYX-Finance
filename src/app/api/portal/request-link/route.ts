@@ -72,9 +72,9 @@ export async function POST(req: NextRequest) {
           previewUrl: portalUrl,
           html: `
             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 540px; margin: 0 auto; color: #172033;">
-              <h2>${brandName} — Customer &amp; Student Portal</h2>
+              <h2>${brandName} — Client &amp; Order Portal</h2>
               <p>Hello ${customer.name},</p>
-              <p>Click below to securely view your invoices, fee dues, payment links, and PDF receipts:</p>
+              <p>Click below to securely view your order milestones, invoices, payment links, and PDF receipts:</p>
               <p><a href="${portalUrl}" style="display:inline-block;padding:12px 20px;background:${branding.primaryColorHex};color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Open My Ledger &amp; Receipts</a></p>
               <p style="font-size:12px;color:#64748B;">This secure portal link expires in 7 days.</p>
             </div>

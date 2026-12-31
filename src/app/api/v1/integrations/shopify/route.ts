@@ -24,6 +24,8 @@ export async function GET(req: NextRequest) {
         enabled: cfg.enabled,
         storeDomain: cfg.storeDomain,
         hasSecret: Boolean(cfg.webhookSecretEncrypted),
+        hasAdminToken: Boolean(cfg.adminAccessTokenEncrypted),
+        lastSyncedAt: cfg.lastSyncedAt,
         updatedAt: cfg.updatedAt,
         webhookUrl: `${appOrigin}/api/webhooks/shopify/${ctx.organization.slug}`,
       },
@@ -46,18 +48,24 @@ export async function PUT(req: NextRequest) {
       ? encryptString(parsed.webhookSecret.trim())
       : existing.webhookSecretEncrypted;
 
-    if (parsed.enabled && !secretEncrypted) {
+    const adminTokenEncrypted = parsed.adminAccessToken?.trim()
+      ? encryptString(parsed.adminAccessToken.trim())
+      : existing.adminAccessTokenEncrypted;
+
+    if (parsed.enabled && !secretEncrypted && !adminTokenEncrypted) {
       throw new HttpError(
         400,
         "SHOPIFY_SECRET_REQUIRED",
-        "Paste your Shopify Admin Webhook Signing Secret to enable automatic order sync."
+        "Provide a Shopify Webhook Signing Secret or Admin API Access Token."
       );
     }
 
     const nextConfig = {
-      enabled: Boolean(parsed.enabled && secretEncrypted),
+      enabled: Boolean(parsed.enabled && (secretEncrypted || adminTokenEncrypted)),
       storeDomain: parsed.storeDomain?.trim().toLowerCase() || existing.storeDomain,
       webhookSecretEncrypted: secretEncrypted,
+      adminAccessTokenEncrypted: adminTokenEncrypted,
+      lastSyncedAt: existing.lastSyncedAt,
       updatedAt: new Date().toISOString(),
     };
 
@@ -78,6 +86,7 @@ export async function PUT(req: NextRequest) {
       metadata: {
         enabled: nextConfig.enabled,
         storeDomain: nextConfig.storeDomain,
+        hasAdminToken: Boolean(nextConfig.adminAccessTokenEncrypted),
       },
       ipAddress: getClientIp(req),
     });
@@ -90,6 +99,8 @@ export async function PUT(req: NextRequest) {
         enabled: nextConfig.enabled,
         storeDomain: nextConfig.storeDomain,
         hasSecret: Boolean(nextConfig.webhookSecretEncrypted),
+        hasAdminToken: Boolean(nextConfig.adminAccessTokenEncrypted),
+        lastSyncedAt: nextConfig.lastSyncedAt,
         updatedAt: nextConfig.updatedAt,
         webhookUrl: `${appOrigin}/api/webhooks/shopify/${ctx.organization.slug}`,
       },

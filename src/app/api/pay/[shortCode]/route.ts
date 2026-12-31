@@ -139,10 +139,13 @@ export async function GET(
     );
 
     let invoiceSummary: {
+      kind: string | null;
       invoiceNumber: string;
       discountMinor: number;
       dueAt: string | null;
       rollNumber: string | null;
+      skuReference: string | null;
+      productionStage: string | null;
       program: string | null;
       batch: string | null;
       campaignTitle: string | null;
@@ -162,16 +165,22 @@ export async function GET(
       });
       if (inv) {
         const snap = (inv.billingSnapshot || {}) as {
+          kind?: string;
           rollNumber?: string;
+          skuReference?: string;
+          productionStage?: string;
           program?: string;
           batch?: string;
           campaignTitle?: string;
         };
         invoiceSummary = {
+          kind: snap.kind || null,
           invoiceNumber: inv.invoiceNumber,
           discountMinor: inv.discountMinor,
           dueAt: inv.dueAt ? inv.dueAt.toISOString() : null,
           rollNumber: snap.rollNumber || link.referenceId || null,
+          skuReference: snap.skuReference || link.referenceId || null,
+          productionStage: snap.productionStage || null,
           program: snap.program || null,
           batch: snap.batch || null,
           campaignTitle: snap.campaignTitle || null,

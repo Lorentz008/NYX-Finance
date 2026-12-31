@@ -36,10 +36,13 @@ interface PublicLinkData {
     isDemo: boolean;
   };
   invoiceSummary?: {
+    kind?: string | null;
     invoiceNumber: string;
     discountMinor: number;
     dueAt: string | null;
     rollNumber: string | null;
+    skuReference?: string | null;
+    productionStage?: string | null;
     program: string | null;
     batch: string | null;
     campaignTitle: string | null;
@@ -567,9 +570,11 @@ export default function PublicPaymentLinkPage() {
             <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-white p-3.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-semibold text-[#172033]">
-                  {link.invoiceSummary?.rollNumber
-                    ? `ID / Roll No: ${link.invoiceSummary.rollNumber}`
-                    : `Reference: ${link.referenceId}`}
+                  {link.invoiceSummary?.kind === "BESPOKE_COUTURE"
+                    ? `Couture Ref: ${link.invoiceSummary.skuReference || link.invoiceSummary.invoiceNumber}`
+                    : link.invoiceSummary?.rollNumber
+                      ? `ID / Roll No: ${link.invoiceSummary.rollNumber}`
+                      : `Reference: ${link.referenceId}`}
                 </div>
                 {link.invoiceSummary?.invoiceNumber && (
                   <span className="font-mono text-[11px] text-[#64748B]">
@@ -577,9 +582,17 @@ export default function PublicPaymentLinkPage() {
                   </span>
                 )}
               </div>
-              {(link.invoiceSummary?.program || link.invoiceSummary?.batch) && (
+              {(link.invoiceSummary?.program || link.invoiceSummary?.batch || link.invoiceSummary?.productionStage) && (
                 <div className="mt-0.5 text-[11px] text-[#64748B]">
-                  {[link.invoiceSummary.program, link.invoiceSummary.batch].filter(Boolean).join(" · ")}
+                  {[
+                    link.invoiceSummary.productionStage
+                      ? `Stage: ${link.invoiceSummary.productionStage.replace(/_/g, " ")}`
+                      : null,
+                    link.invoiceSummary.program,
+                    link.invoiceSummary.batch,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </div>
               )}
               {link.invoiceSummary && link.invoiceSummary.items.length > 0 && (

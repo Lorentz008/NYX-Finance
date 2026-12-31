@@ -173,10 +173,10 @@ function PortalContent() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
               <ShieldCheck className="h-5 w-5" style={{ color: accent }} />{" "}
-              {resolvedBrand ? `${resolvedBrand.name} Fee Portal` : "Customer & Student Fee Portal"}
+              {resolvedBrand ? `${resolvedBrand.name} Client Portal` : "VIP Client & Customer Portal"}
             </CardTitle>
             <CardDescription>
-              View your pending fee invoices, pay securely via UPI / Bank / Card, and download verified PDF receipts.
+              View your order milestones, invoices, and payment links, pay securely via NEFT / UPI / Card, and download verified PDF receipts.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -192,11 +192,11 @@ function PortalContent() {
             )}
             <form onSubmit={handleRequestLink} className="space-y-3">
               <div>
-                <Label>Organization / Institute Code (Slug)</Label>
+                <Label>Brand / Workspace Slug</Label>
                 <Input
                   value={slug}
                   onChange={(e) => setSlug(e.target.value)}
-                  placeholder="e.g. metro-engineering-institute"
+                  placeholder="e.g. atelier-couture"
                   required
                 />
               </div>
@@ -206,7 +206,7 @@ function PortalContent() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="student@college.edu"
+                  placeholder="client@example.com"
                   required
                 />
               </div>
