@@ -398,7 +398,8 @@ export async function GET(req: NextRequest) {
       type === "accounting_quickbooks" ||
       type === "accounting_xero" ||
       type === "accounting_zoho" ||
-      type === "accounting_tally"
+      type === "accounting_tally" ||
+      type === "accounting_gst_summary"
     ) {
       const win = resolveFinOpsDateWindow(range, startDateParam, endDateParam);
       const dateWhere =
@@ -517,6 +518,66 @@ export async function GET(req: NextRequest) {
         ];
         csv = toCsv(
           ["Date", "Transaction Type", "Payee / Account", "Withdrawals", "Deposits", "Fees / Tax", "Currency", "Reference Number"],
+          rows
+        );
+      } else if (type === "accounting_gst_summary") {
+        // Indirect Tax / GST Invoice & Expense Register CSV
+        const invoices = await prisma.invoice.findMany({
+          where: {
+            organizationId: orgId,
+            ...(dateWhere ? { issueDate: dateWhere } : {}),
+          },
+          include: {
+            customer: { select: { name: true, email: true, taxId: true } },
+            items: { select: { taxMinor: true, lineTotalMinor: true } },
+          },
+          orderBy: { issueDate: "asc" },
+          take: 10000,
+        });
+
+        const rows: Array<(string | number)[]> = [
+          ...invoices.map((inv) => {
+            const outputTaxMinor = inv.items.reduce((sum: number, i) => sum + i.taxMinor, 0);
+            const taxableMinor = Math.max(0, inv.amountMinor - outputTaxMinor);
+            return [
+              "Output Tax (Invoice)",
+              inv.issueDate.toISOString().slice(0, 10),
+              inv.invoiceNumber,
+              inv.customer?.name || "Customer",
+              inv.customer?.taxId || "",
+              inv.currency,
+              formatMinorPlainDecimal(taxableMinor, inv.currency),
+              formatMinorPlainDecimal(outputTaxMinor, inv.currency),
+              formatMinorPlainDecimal(inv.amountMinor, inv.currency),
+              inv.invoiceStatus,
+            ];
+          }),
+          ...expenseRows.map((exp) => [
+            "Input Tax Credit (Expense)",
+            exp.expenseDate.toISOString().slice(0, 10),
+            exp.id,
+            exp.vendor,
+            "",
+            exp.currency,
+            formatMinorPlainDecimal(Math.max(0, exp.amountMinor - exp.taxMinor), exp.currency),
+            formatMinorPlainDecimal(-Math.abs(exp.taxMinor), exp.currency),
+            formatMinorPlainDecimal(exp.amountMinor, exp.currency),
+            exp.category,
+          ]),
+        ];
+        csv = toCsv(
+          [
+            "Ledger Entry Type",
+            "Date",
+            "Document Number",
+            "Party Name",
+            "Party Tax / GSTIN",
+            "Currency",
+            "Taxable Value",
+            "Tax / GST Amount",
+            "Gross Total",
+            "Status / Category",
+          ],
           rows
         );
       } else {

@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { enforceRateLimitPolicy } from "@/lib/rate-limit";
 import { getClientIpFromHeaders } from "@/lib/api-utils";
 import { logStructured } from "@/lib/audit";
+import { getUserTwoFactorStatus, verifyUserTwoFactorChallenge } from "@/lib/security/totp";
 
 export async function activatePendingInvites(userId: string, email: string) {
   const pendingInvites = await prisma.organizationMember.findMany({
@@ -90,6 +91,7 @@ const providers: NextAuthOptions["providers"] = [
     credentials: {
       email: { label: "Email", type: "email" },
       password: { label: "Password", type: "password" },
+      totpCode: { label: "2FA Code", type: "text" },
     },
     async authorize(credentials, req) {
       const email = credentials?.email?.trim().toLowerCase();
@@ -134,6 +136,22 @@ const providers: NextAuthOptions["providers"] = [
       if (!valid) {
         logStructured("warn", "login_failed_bad_password", { email, ip });
         return null;
+      }
+
+      const twoFactor = await getUserTwoFactorStatus(user.email);
+      if (twoFactor.enabled) {
+        const providedTotp = credentials?.totpCode?.trim();
+        if (!providedTotp) {
+          throw new Error("TOTP_REQUIRED");
+        }
+        const challenge = await verifyUserTwoFactorChallenge({
+          email: user.email,
+          code: providedTotp,
+        });
+        if (!challenge.verified) {
+          logStructured("warn", "login_failed_bad_totp", { email, ip });
+          throw new Error("INVALID_TOTP_CODE");
+        }
       }
 
       await activatePendingInvites(user.id, user.email);

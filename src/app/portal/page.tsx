@@ -62,8 +62,14 @@ interface PortalLedgerData {
 function PortalContent() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token")?.trim() || "";
+  const orgParam = searchParams.get("org")?.trim() || "";
 
-  const [slug, setSlug] = useState("");
+  const [slug, setSlug] = useState(orgParam);
+  const [resolvedBrand, setResolvedBrand] = useState<{
+    name: string;
+    slug: string;
+    branding: { primaryColorHex: string; logoUrl: string | null; brandDisplayName: string };
+  } | null>(null);
   const [email, setEmail] = useState("");
   const [requesting, setRequesting] = useState(false);
   const [requestSentMsg, setRequestSentMsg] = useState<string | null>(null);
@@ -71,6 +77,20 @@ function PortalContent() {
   const [ledger, setLedger] = useState<PortalLedgerData | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (token) return;
+    const qs = orgParam ? `?org=${encodeURIComponent(orgParam)}` : "";
+    fetch(`/api/branding/resolve${qs}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (json?.resolved) {
+          setResolvedBrand(json.resolved);
+          setSlug((prev) => prev || json.resolved.slug);
+        }
+      })
+      .catch(() => {});
+  }, [orgParam, token]);
 
   useEffect(() => {
     if (!token) {
@@ -126,18 +146,34 @@ function PortalContent() {
     }
   }
 
-  const accent = ledger?.organization.branding.primaryColorHex || "#635BFF";
+  const accent =
+    ledger?.organization.branding.primaryColorHex ||
+    resolvedBrand?.branding.primaryColorHex ||
+    "#635BFF";
 
   if (!token || loadError) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F7F8FA] px-4 py-12">
-        <div className="mb-6">
-          <NyxLogo size="md" />
+        <div className="mb-6 flex items-center gap-2.5">
+          {resolvedBrand?.branding.logoUrl ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={resolvedBrand.branding.logoUrl}
+                alt={resolvedBrand.name}
+                className="h-9 w-9 rounded-lg object-contain"
+              />
+              <span className="text-base font-bold text-[#172033]">{resolvedBrand.name}</span>
+            </>
+          ) : (
+            <NyxLogo size="md" />
+          )}
         </div>
         <Card className="w-full max-w-md shadow-nyx-md">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
-              <ShieldCheck className="h-5 w-5 text-[#635BFF]" /> Customer &amp; Student Fee Portal
+              <ShieldCheck className="h-5 w-5" style={{ color: accent }} />{" "}
+              {resolvedBrand ? `${resolvedBrand.name} Fee Portal` : "Customer & Student Fee Portal"}
             </CardTitle>
             <CardDescription>
               View your pending fee invoices, pay securely via UPI / Bank / Card, and download verified PDF receipts.

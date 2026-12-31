@@ -119,6 +119,13 @@ const REPORT_TYPES = [
     icon: BookOpen,
     supportsWindow: true,
   },
+  {
+    type: "accounting_gst_summary",
+    title: "GST & Indirect Tax Register",
+    desc: "GSTR-1 / Tax summary across issued invoices (output tax, customer GSTIN/Tax ID) and expense input tax credits.",
+    icon: BookOpen,
+    supportsWindow: true,
+  },
 ];
 
 export default function ReportsPage() {

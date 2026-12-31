@@ -247,6 +247,16 @@ export function createNyxApiClient(options: NyxClientOptions) {
         body: JSON.stringify({}),
       });
     },
+    getCampusFees(status?: string) {
+      const q = status && status !== "ALL" ? `?status=${encodeURIComponent(status)}` : "";
+      return request<Record<string, unknown>>(`/api/v1/campus-fees${q}`);
+    },
+    sendCampusFeeReminders(invoiceIds: string[]) {
+      return request<Record<string, unknown>>("/api/v1/campus-fees/remind", {
+        method: "POST",
+        body: JSON.stringify({ invoiceIds }),
+      });
+    },
     getSettlements() {
       return request<Record<string, unknown>>("/api/v1/settlements");
     },

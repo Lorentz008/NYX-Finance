@@ -142,3 +142,88 @@ export function verifyStripeBillingSignature(
     }
   });
 }
+
+const INR_SAAS_TIER_PAISE: Record<"STARTER" | "GROWTH" | "BUSINESS", number> = {
+  STARTER: 249_900, // ₹2,499/mo
+  GROWTH: 799_900, // ₹7,999/mo
+  BUSINESS: 2_499_900, // ₹24,999/mo
+};
+
+export function getRazorpayBillingReadiness(): {
+  configured: boolean;
+  keyId: string | null;
+} {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim() || "";
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || "";
+  return {
+    configured: Boolean(keyId && keySecret),
+    keyId: keyId || null,
+  };
+}
+
+export async function createRazorpaySaasOrder(params: {
+  organizationId: string;
+  targetTier: "STARTER" | "GROWTH" | "BUSINESS";
+}): Promise<{
+  orderId: string;
+  amountPaise: number;
+  currency: "INR";
+  keyId: string;
+}> {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret) {
+    throw new Error("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured for Razorpay billing.");
+  }
+
+  const amountPaise = INR_SAAS_TIER_PAISE[params.targetTier];
+  const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+  const res = await fetch("https://api.razorpay.com/v1/orders", {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${auth}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      amount: amountPaise,
+      currency: "INR",
+      receipt: `nyx_saas_${params.organizationId.slice(-8)}_${Date.now()}`,
+      notes: {
+        organizationId: params.organizationId,
+        targetTier: params.targetTier,
+      },
+    }),
+  });
+
+  const data = (await res.json()) as { id?: string; error?: { description?: string } };
+  if (!res.ok || !data.id) {
+    throw new Error(data.error?.description || "Could not create Razorpay SaaS order.");
+  }
+
+  return {
+    orderId: data.id,
+    amountPaise,
+    currency: "INR",
+    keyId,
+  };
+}
+
+export function verifyRazorpaySaasSignature(params: {
+  orderId: string;
+  paymentId: string;
+  signature: string;
+}): boolean {
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keySecret) return false;
+  const expected = crypto
+    .createHmac("sha256", keySecret)
+    .update(`${params.orderId}|${params.paymentId}`)
+    .digest("hex");
+  const a = Buffer.from(expected, "hex");
+  try {
+    const b = Buffer.from(params.signature.trim(), "hex");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}

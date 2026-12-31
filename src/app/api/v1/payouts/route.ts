@@ -6,6 +6,7 @@ import { handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { checkIdempotency, saveIdempotency } from "@/lib/idempotency";
 import { generateUtr } from "@/lib/crypto";
+import { executeLiveVendorPayout } from "@/lib/payouts/executor";
 import { dispatchWebhookEvent } from "@/lib/payment-engine/webhooks";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -15,6 +16,12 @@ const payoutSchema = z.object({
   currency: z.enum(["INR", "USD", "EUR", "GBP"]).optional(),
   mode: z.enum(["IMPS", "NEFT", "RTGS", "UPI"]).default("IMPS"),
   purpose: z.string().min(2).max(80).default("vendor_payout"),
+  executionRail: z.enum(["SANDBOX", "RAZORPAYX", "STRIPE"]).optional().default("SANDBOX"),
+  providerConnectionId: z.string().optional(),
+  razorpayxAccountNumber: z.string().trim().max(40).optional(),
+  razorpayxFundAccountId: z.string().trim().max(60).optional(),
+  accountNumberOrVpa: z.string().trim().max(100).optional(),
+  stripeDestinationAccountId: z.string().trim().max(60).optional(),
   simulateOutcome: z.enum(["queued", "processed", "failed"]).optional().default("processed"),
 });
 
@@ -62,31 +69,68 @@ export async function POST(req: NextRequest) {
       throw new HttpError(404, "BENEFICIARY_NOT_FOUND", "Beneficiary not found.");
     }
 
-    const status =
+    const currency = parsed.currency || ctx.organization.currency;
+
+    let status: "QUEUED" | "PROCESSING" | "PROCESSED" | "FAILED" =
       parsed.simulateOutcome === "failed"
         ? "FAILED"
         : parsed.simulateOutcome === "queued"
           ? "QUEUED"
           : "PROCESSED";
+    let feeMinor = parsed.mode === "UPI" ? 0 : 500;
+    let utr: string | null = status === "PROCESSED" ? generateUtr("NYXPAY") : null;
+    let failureReason: string | null =
+      status === "FAILED" ? "Simulated beneficiary bank rejection in demo mode." : null;
+    let isSimulated = true;
+    let providerPayoutRef: string | null = null;
 
-    const feeMinor = parsed.mode === "UPI" ? 0 : 500;
+    if (parsed.executionRail === "RAZORPAYX" || parsed.executionRail === "STRIPE") {
+      const liveResult = await executeLiveVendorPayout({
+        organizationId: ctx.organization.id,
+        rail: parsed.executionRail,
+        providerConnectionId: parsed.providerConnectionId,
+        amountMinor: parsed.amountMinor,
+        currency,
+        mode: parsed.mode,
+        purpose: parsed.purpose,
+        beneficiary: {
+          id: beneficiary.id,
+          name: beneficiary.name,
+          email: beneficiary.email,
+          phone: beneficiary.phone,
+          accountType: beneficiary.accountType,
+          accountMask: beneficiary.accountMask,
+          ifscCode: beneficiary.ifscCode,
+        },
+        razorpayxAccountNumber: parsed.razorpayxAccountNumber,
+        razorpayxFundAccountId: parsed.razorpayxFundAccountId,
+        accountNumberOrVpa: parsed.accountNumberOrVpa,
+        stripeDestinationAccountId: parsed.stripeDestinationAccountId,
+        idempotencyKey,
+      });
 
-    // Never initiate actual bank transfers through mock integration
+      status = liveResult.status;
+      feeMinor = liveResult.feeMinor;
+      utr = liveResult.utr;
+      failureReason = liveResult.failureReason;
+      isSimulated = liveResult.isSimulated;
+      providerPayoutRef = liveResult.providerPayoutId;
+    }
+
     const payout = await prisma.payout.create({
       data: {
         organizationId: ctx.organization.id,
         beneficiaryId: beneficiary.id,
         amountMinor: parsed.amountMinor,
         feeMinor,
-        currency: parsed.currency || ctx.organization.currency,
+        currency,
         mode: parsed.mode,
         purpose: parsed.purpose,
         status,
-        utr: status === "PROCESSED" ? generateUtr("NYXPAY") : null,
-        failureReason:
-          status === "FAILED" ? "Simulated beneficiary bank rejection in demo mode." : null,
+        utr,
+        failureReason,
         idempotencyKey,
-        isSimulated: true,
+        isSimulated,
         processedAt: status === "PROCESSED" ? new Date() : null,
       },
       include: { beneficiary: true },
@@ -99,7 +143,8 @@ export async function POST(req: NextRequest) {
         payoutId: payout.id,
         amountMinor: payout.amountMinor,
         status: payout.status,
-        isSimulated: true,
+        isSimulated,
+        providerPayoutRef,
       },
     });
 
@@ -110,7 +155,13 @@ export async function POST(req: NextRequest) {
       action: "payout.created",
       resourceType: "Payout",
       resourceId: payout.id,
-      metadata: { status: payout.status, amountMinor: payout.amountMinor, isSimulated: true },
+      metadata: {
+        status: payout.status,
+        amountMinor: payout.amountMinor,
+        isSimulated,
+        executionRail: parsed.executionRail,
+        providerPayoutRef,
+      },
     });
 
     const responsePayload = { payout };

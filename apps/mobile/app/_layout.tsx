@@ -114,6 +114,10 @@ function AuthGate() {
           name="customers"
           options={{ headerShown: true, title: "Customers", headerBackTitle: "Back" }}
         />
+        <Stack.Screen
+          name="campus-fees"
+          options={{ headerShown: true, title: "Campus Fees", headerBackTitle: "Back" }}
+        />
       </Stack>
     </>
   );

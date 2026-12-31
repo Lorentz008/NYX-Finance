@@ -131,6 +131,13 @@ export async function GET(
         remainingMinor > 0
     );
 
+    const paypalCheckoutAvailable = Boolean(
+      conn &&
+        conn.provider === "PAYPAL" &&
+        conn.connectionStatus !== "DISCONNECTED" &&
+        remainingMinor > 0
+    );
+
     let invoiceSummary: {
       invoiceNumber: string;
       discountMinor: number;
@@ -199,6 +206,10 @@ export async function GET(
           hasPublishableKey: stripeHasPublishableKey,
           mode: conn?.mode ?? link.mode,
           hostedUrl: link.providerUrl,
+        },
+        paypalCheckout: {
+          available: paypalCheckoutAvailable,
+          mode: conn?.mode ?? link.mode,
         },
         receivingChannels: {
           upiUri,

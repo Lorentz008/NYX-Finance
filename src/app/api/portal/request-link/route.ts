@@ -5,10 +5,11 @@ import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { sendTransactionalEmail } from "@/lib/email";
 import { extractWhitelabelConfigFromAddress } from "@/lib/branding/whitelabel";
+import { findOrganizationByCustomDomain } from "@/lib/branding/domain-resolver";
 import { issueCustomerPortalToken } from "@/lib/portal/portal-token";
 
 const requestPortalSchema = z.object({
-  organizationSlug: z.string().trim().min(2).max(80),
+  organizationSlug: z.string().trim().max(80).optional().default(""),
   email: z.string().trim().toLowerCase().email(),
 });
 
@@ -21,10 +22,23 @@ export async function POST(req: NextRequest) {
     const emailRl = await enforceRateLimitPolicy("auth_verify_resend_email", parsed.email);
     if (!emailRl.allowed) return rateLimitExceededResponse(emailRl);
 
-    const org = await prisma.organization.findFirst({
-      where: { slug: parsed.organizationSlug.toLowerCase(), deletedAt: null },
-      select: { id: true, name: true, supportEmail: true, address: true },
-    });
+    let org: { id: string; name: string; supportEmail: string | null; address: unknown } | null = null;
+    if (parsed.organizationSlug.trim().length >= 2) {
+      org = await prisma.organization.findFirst({
+        where: { slug: parsed.organizationSlug.trim().toLowerCase(), deletedAt: null },
+        select: { id: true, name: true, supportEmail: true, address: true },
+      });
+    } else {
+      const domainMatch = await findOrganizationByCustomDomain(
+        req.headers.get("x-nyx-custom-domain") || req.headers.get("x-forwarded-host") || req.headers.get("host")
+      );
+      if (domainMatch) {
+        org = await prisma.organization.findUnique({
+          where: { id: domainMatch.id },
+          select: { id: true, name: true, supportEmail: true, address: true },
+        });
+      }
+    }
 
     if (org) {
       const customer = await prisma.customer.findUnique({

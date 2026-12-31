@@ -48,6 +48,22 @@ interface BillingSubscriptionResponse {
     webhookConfigured: boolean;
     liveBillingReady: boolean;
   };
+  razorpayBilling?: {
+    configured: boolean;
+    keyId: string | null;
+  };
+  platformFeeSummary?: {
+    feeRateBps: number;
+    currency: string;
+    last30DaysGrossMinor: number;
+    last30DaysCommissionMinor: number;
+    allTimeGrossMinor: number;
+    allTimeCommissionMinor: number;
+    capturedCount30d: number;
+    capturedCountAllTime: number;
+    estimatedCommissionSplitCollectedMinor: number;
+    netCommissionPayableMinor: number;
+  };
 }
 
 interface OverviewFeeView {
@@ -144,6 +160,73 @@ export default function BillingPage() {
       await queryClient.invalidateQueries({ queryKey: ["organizations"] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not update plan");
+    } finally {
+      setBusyTier(null);
+    }
+  }
+
+  async function handleRazorpayUpgrade(targetTier: "STARTER" | "GROWTH" | "BUSINESS") {
+    setBusyTier(targetTier);
+    try {
+      const res = await fetch("/api/v1/billing/subscription", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "create_razorpay_order", planTier: targetTier }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not initialize Razorpay checkout");
+
+      if (!(window as unknown as { Razorpay?: unknown }).Razorpay) {
+        await new Promise<void>((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "https://checkout.razorpay.com/v1/checkout.js";
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error("Could not load Razorpay script"));
+          document.body.appendChild(script);
+        });
+      }
+
+      const RazorpayCtor = (
+        window as unknown as {
+          Razorpay: new (opts: Record<string, unknown>) => { open: () => void };
+        }
+      ).Razorpay;
+
+      const rzp = new RazorpayCtor({
+        key: json.keyId,
+        amount: json.amountPaise,
+        currency: json.currency,
+        order_id: json.orderId,
+        name: "NYX Finance",
+        description: `${targetTier} SaaS Subscription`,
+        prefill: { email: json.customerEmail || undefined },
+        handler: async (resp: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          const verifyRes = await fetch("/api/v1/billing/subscription", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "verify_razorpay_upgrade",
+              planTier: targetTier,
+              razorpayOrderId: resp.razorpay_order_id,
+              razorpayPaymentId: resp.razorpay_payment_id,
+              razorpaySignature: resp.razorpay_signature,
+            }),
+          });
+          if (verifyRes.ok) {
+            toast.success(`Upgraded to ${targetTier} plan via Razorpay`);
+            await queryClient.invalidateQueries({ queryKey: ["billing-subscription"] });
+          } else {
+            toast.error("Razorpay payment verification failed");
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Razorpay billing error");
     } finally {
       setBusyTier(null);
     }
@@ -329,11 +412,79 @@ export default function BillingPage() {
                           ? `Subscribe via Stripe`
                           : `Switch to ${tier.name}`}
                   </Button>
+                  {!isCurrent && tier.tier !== "FREE" && billing.razorpayBilling?.configured && (
+                    <Button
+                      className="mt-2 w-full"
+                      size="sm"
+                      variant="secondary"
+                      disabled={busyTier === tier.tier}
+                      onClick={() =>
+                        handleRazorpayUpgrade(tier.tier as "STARTER" | "GROWTH" | "BUSINESS")
+                      }
+                    >
+                      Pay INR via Razorpay / UPI
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             );
           })}
         </div>
+      )}
+
+      {billing?.platformFeeSummary && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <Receipt className="h-4 w-4 text-[#635BFF]" /> Platform Fee (
+              {(billing.platformFeeSummary.feeRateBps / 100).toFixed(2)}%) Settlement Ledger
+            </CardTitle>
+            <CardDescription>
+              Live non-simulated collection volume tracked across connected Razorpay, Stripe, PayPal, and Bank UTR rails.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-4">
+            <div className="rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3 text-xs">
+              <div className="text-[#64748B]">30d Live Volume</div>
+              <div className="nyx-num mt-1 text-base font-semibold text-[#172033]">
+                {formatIsoMoney(
+                  billing.platformFeeSummary.last30DaysGrossMinor,
+                  billing.platformFeeSummary.currency
+                )}
+              </div>
+              <div className="text-[11px] text-[#64748B]">
+                {billing.platformFeeSummary.capturedCount30d} txns
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3 text-xs">
+              <div className="text-[#64748B]">30d Platform Fee (1%)</div>
+              <div className="nyx-num mt-1 text-base font-semibold text-[#635BFF]">
+                {formatIsoMoney(
+                  billing.platformFeeSummary.last30DaysCommissionMinor,
+                  billing.platformFeeSummary.currency
+                )}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3 text-xs">
+              <div className="text-[#64748B]">Auto-Split Collected</div>
+              <div className="nyx-num mt-1 text-base font-semibold text-[#16A36A]">
+                {formatIsoMoney(
+                  billing.platformFeeSummary.estimatedCommissionSplitCollectedMinor,
+                  billing.platformFeeSummary.currency
+                )}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3 text-xs">
+              <div className="text-[#64748B]">Balance Commission Due</div>
+              <div className="nyx-num mt-1 text-base font-semibold text-[#172033]">
+                {formatIsoMoney(
+                  billing.platformFeeSummary.netCommissionPayableMinor,
+                  billing.platformFeeSummary.currency
+                )}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* Sandbox Gateway Fee Schedule (Legacy Sandbox Transparency) */}

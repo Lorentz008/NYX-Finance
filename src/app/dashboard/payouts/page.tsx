@@ -62,6 +62,11 @@ export default function PayoutsPage() {
   const [pMode, setPMode] = useState("IMPS");
   const [pPurpose, setPPurpose] = useState("vendor_payout");
   const [pOutcome, setPOutcome] = useState<"queued" | "processed" | "failed">("processed");
+  const [pRail, setPRail] = useState<"SANDBOX" | "RAZORPAYX" | "STRIPE">("SANDBOX");
+  const [pRpxAccount, setPRpxAccount] = useState("");
+  const [pRpxFundAcct, setPRpxFundAcct] = useState("");
+  const [pRawAcctOrVpa, setPRawAcctOrVpa] = useState("");
+  const [pStripeDest, setPStripeDest] = useState("");
 
   const { data: benData } = useQuery<{ beneficiaries: BeneficiaryRow[] }>({
     queryKey: ["beneficiaries"],
@@ -118,12 +123,21 @@ export default function PayoutsPage() {
           amountMinor: parseMajorToMinor(pAmt),
           mode: pMode,
           purpose: pPurpose,
+          executionRail: pRail,
+          razorpayxAccountNumber: pRail === "RAZORPAYX" ? pRpxAccount.trim() || undefined : undefined,
+          razorpayxFundAccountId: pRail === "RAZORPAYX" ? pRpxFundAcct.trim() || undefined : undefined,
+          accountNumberOrVpa: pRail === "RAZORPAYX" ? pRawAcctOrVpa.trim() || undefined : undefined,
+          stripeDestinationAccountId: pRail === "STRIPE" ? pStripeDest.trim() || undefined : undefined,
           simulateOutcome: pOutcome,
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error?.message || "Payout failed");
-      toast.success(`Simulated payout ${json.payout.status.toLowerCase()}`);
+      toast.success(
+        json.payout.isSimulated
+          ? `Simulated payout ${json.payout.status.toLowerCase()}`
+          : `Live payout submitted (${json.payout.status.toLowerCase()})`
+      );
       setConfirmPayoutOpen(false);
       setPayOpen(false);
       queryClient.invalidateQueries({ queryKey: ["payouts"] });
@@ -353,22 +367,75 @@ export default function PayoutsPage() {
                 </Select>
               </div>
             </div>
+            <div className="space-y-1.5">
+              <Label>Execution Rail</Label>
+              <Select
+                value={pRail}
+                onChange={(e) => setPRail(e.target.value as "SANDBOX" | "RAZORPAYX" | "STRIPE")}
+              >
+                <option value="SANDBOX">Sandbox Simulation (Test Ledger Only)</option>
+                <option value="RAZORPAYX">Live RazorpayX Payout (IMPS / NEFT / UPI)</option>
+                <option value="STRIPE">Live Stripe Transfer / Payout</option>
+              </Select>
+            </div>
+            {pRail === "RAZORPAYX" && (
+              <div className="space-y-3 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3">
+                <div className="space-y-1.5">
+                  <Label>RazorpayX Account Number (optional if env set)</Label>
+                  <Input
+                    value={pRpxAccount}
+                    onChange={(e) => setPRpxAccount(e.target.value)}
+                    placeholder="23232300..."
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Fund Account ID (fa_...) or Full Account/VPA</Label>
+                  <Input
+                    value={pRpxFundAcct}
+                    onChange={(e) => setPRpxFundAcct(e.target.value)}
+                    placeholder="fa_... (leave blank to register below)"
+                  />
+                </div>
+                {!pRpxFundAcct.trim() && (
+                  <div className="space-y-1.5">
+                    <Label>Beneficiary Full Account Number or UPI VPA</Label>
+                    <Input
+                      value={pRawAcctOrVpa}
+                      onChange={(e) => setPRawAcctOrVpa(e.target.value)}
+                      placeholder="Account number or name@upi"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            {pRail === "STRIPE" && (
+              <div className="space-y-1.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-3">
+                <Label>Stripe Connected Destination Account ID (Optional)</Label>
+                <Input
+                  value={pStripeDest}
+                  onChange={(e) => setPStripeDest(e.target.value)}
+                  placeholder="acct_... (blank = bank payout from balance)"
+                />
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Purpose</Label>
                 <Input value={pPurpose} onChange={(e) => setPPurpose(e.target.value)} />
               </div>
-              <div className="space-y-1.5">
-                <Label>Sandbox Outcome</Label>
-                <Select
-                  value={pOutcome}
-                  onChange={(e) => setPOutcome(e.target.value as "queued" | "processed" | "failed")}
-                >
-                  <option value="processed">Processed (Instant Demo)</option>
-                  <option value="queued">Queued (Pending)</option>
-                  <option value="failed">Failed (Simulated Error)</option>
-                </Select>
-              </div>
+              {pRail === "SANDBOX" && (
+                <div className="space-y-1.5">
+                  <Label>Sandbox Outcome</Label>
+                  <Select
+                    value={pOutcome}
+                    onChange={(e) => setPOutcome(e.target.value as "queued" | "processed" | "failed")}
+                  >
+                    <option value="processed">Processed (Instant Demo)</option>
+                    <option value="queued">Queued (Pending)</option>
+                    <option value="failed">Failed (Simulated Error)</option>
+                  </Select>
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={() => setPayOpen(false)}>Cancel</Button>

@@ -329,12 +329,23 @@ export class PayPalCollectionAdapter implements ProviderCollectionAdapter {
     const order = await this.request<{
       id: string;
       status: string;
-      purchase_units?: Array<{ amount?: { currency_code: string; value: string } }>;
+      purchase_units?: Array<{
+        amount?: { currency_code: string; value: string };
+        payments?: {
+          captures?: Array<{
+            id: string;
+            status: string;
+            amount?: { currency_code: string; value: string };
+          }>;
+        };
+      }>;
       create_time?: string;
     }>(`/v2/checkout/orders/${encodeURIComponent(providerOrderId)}`);
 
-    const status = mapPayPalOrderStatus(order.status || "");
-    const amt = order.purchase_units?.[0]?.amount;
+    const capture = order.purchase_units?.[0]?.payments?.captures?.[0];
+    const effectiveStatus = capture?.status || order.status || "";
+    const status = mapPayPalOrderStatus(effectiveStatus);
+    const amt = capture?.amount || order.purchase_units?.[0]?.amount;
     const curr = (amt?.currency_code || "USD").toUpperCase();
     const grossMinor = parseMajorDecimalToMinor(amt?.value, curr);
 
@@ -342,9 +353,9 @@ export class PayPalCollectionAdapter implements ProviderCollectionAdapter {
       verified: status === "SUCCESSFUL",
       status,
       record: {
-        externalTransactionId: order.id,
-        externalPaymentId: order.id,
-        paymentMethod: "WALLET",
+        externalTransactionId: capture?.id || order.id,
+        externalPaymentId: capture?.id || order.id,
+        paymentMethod: "WALLET" as const,
         grossAmountMinor: grossMinor,
         feeMinor: 0,
         taxMinor: 0,
@@ -356,6 +367,88 @@ export class PayPalCollectionAdapter implements ProviderCollectionAdapter {
         rawData: order as unknown as Record<string, unknown>,
       },
     };
+  }
+
+  async captureOrder(providerOrderId: string) {
+    const existing = await this.verifyPayment(providerOrderId);
+    if (existing.verified) {
+      return existing;
+    }
+
+    const order = await this.request<{
+      id: string;
+      status: string;
+      purchase_units?: Array<{
+        amount?: { currency_code: string; value: string };
+        payments?: {
+          captures?: Array<{
+            id: string;
+            status: string;
+            amount?: { currency_code: string; value: string };
+          }>;
+        };
+      }>;
+      create_time?: string;
+    }>(`/v2/checkout/orders/${encodeURIComponent(providerOrderId)}/capture`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+
+    const capture = order.purchase_units?.[0]?.payments?.captures?.[0];
+    const status = mapPayPalOrderStatus(capture?.status || order.status || "");
+    const amt = capture?.amount || order.purchase_units?.[0]?.amount;
+    const curr = (amt?.currency_code || "USD").toUpperCase();
+    const grossMinor = parseMajorDecimalToMinor(amt?.value, curr);
+
+    return {
+      verified: status === "SUCCESSFUL",
+      status,
+      record: {
+        externalTransactionId: capture?.id || order.id,
+        externalPaymentId: capture?.id || order.id,
+        paymentMethod: "WALLET" as const,
+        grossAmountMinor: grossMinor,
+        feeMinor: 0,
+        taxMinor: 0,
+        netAmountMinor: grossMinor,
+        currency: curr,
+        status,
+        transactionDate: order.create_time ? new Date(order.create_time) : new Date(),
+        isSimulated: false,
+        rawData: order as unknown as Record<string, unknown>,
+      },
+    };
+  }
+
+  async verifyWebhookViaPayPalApi(params: {
+    webhookId: string;
+    transmissionId: string;
+    transmissionTime: string;
+    transmissionSig: string;
+    certUrl: string;
+    authAlgo: string;
+    webhookEvent: Record<string, unknown>;
+  }): Promise<boolean> {
+    try {
+      const result = await this.request<{ verification_status?: string }>(
+        "/v1/notifications/verify-webhook-signature",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            auth_algo: params.authAlgo,
+            cert_url: params.certUrl,
+            transmission_id: params.transmissionId,
+            transmission_sig: params.transmissionSig,
+            transmission_time: params.transmissionTime,
+            webhook_id: params.webhookId,
+            webhook_event: params.webhookEvent,
+          }),
+        }
+      );
+      return result.verification_status === "SUCCESS";
+    } catch {
+      return false;
+    }
   }
 
   verifyWebhookSignature(rawBody: string, signatureHeader: string): boolean {

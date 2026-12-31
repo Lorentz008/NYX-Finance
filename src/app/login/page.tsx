@@ -27,6 +27,8 @@ type LoginForm = z.infer<typeof loginSchema>;
 export default function LoginPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [totpStep, setTotpStep] = useState<{ email: string; password: string } | null>(null);
+  const [totpCode, setTotpCode] = useState("");
 
   const {
     register,
@@ -50,22 +52,30 @@ export default function LoginPage() {
     }
   }, []);
 
-  async function performLogin(email: string, password: string) {
+  async function performLogin(email: string, password: string, otp?: string) {
     setLoading(true);
     try {
       const res = await signIn("credentials", {
         email,
         password,
+        ...(otp ? { totpCode: otp } : {}),
         redirect: false,
       });
       if (res?.error) {
-        if (res.error === "TOO_MANY_ATTEMPTS") {
+        if (res.error === "TOTP_REQUIRED") {
+          setTotpStep({ email, password });
+          toast.info("Enter your 6-digit Authenticator or backup recovery code.");
+        } else if (res.error === "INVALID_TOTP_CODE") {
+          toast.error("Invalid 2FA code. Please try again.");
+        } else if (res.error === "TOO_MANY_ATTEMPTS") {
           toast.error("Too many login attempts. Please wait 15 minutes before retrying.");
         } else {
           toast.error("Invalid email or password");
         }
         return;
       }
+      setTotpStep(null);
+      setTotpCode("");
       toast.success("Signed in to NYX");
       router.push("/dashboard/overview");
       router.refresh();
@@ -95,31 +105,71 @@ export default function LoginPage() {
             />
           </div>
 
-          <form
-            onSubmit={handleSubmit((d) => performLogin(d.email, d.password))}
-            className="space-y-4"
-          >
-            <div className="space-y-1.5">
-              <Label htmlFor="email">Email address</Label>
-              <Input id="email" type="email" {...register("email")} placeholder="you@company.com" />
-              {errors.email && <p className="text-[11px] text-[#DC4545]">{errors.email.message}</p>}
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="password">Password</Label>
-                <Link href="/forgot-password" className="text-[11px] font-medium text-[#635BFF] hover:underline">
-                  Forgot password?
-                </Link>
+          {totpStep ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void performLogin(totpStep.email, totpStep.password, totpCode);
+              }}
+              className="mt-4 space-y-4"
+            >
+              <div className="rounded-lg border border-[#635BFF]/30 bg-[#F7F8FA] p-3 text-xs text-[#172033]">
+                Two-Factor Authentication is enabled for <strong>{totpStep.email}</strong>.
               </div>
-              <Input id="password" type="password" {...register("password")} placeholder="••••••••" />
-              {errors.password && <p className="text-[11px] text-[#DC4545]">{errors.password.message}</p>}
-            </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="totp-code">6-digit Authenticator or Recovery Code</Label>
+                <Input
+                  id="totp-code"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="123456 or A1B2C-D3E4F"
+                  className="font-mono tracking-wider"
+                  autoFocus
+                  required
+                />
+              </div>
+              <Button type="submit" className="w-full" disabled={loading}>
+                {loading ? "Verifying..." : "Verify & Sign in"} <ArrowRight className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                onClick={() => {
+                  setTotpStep(null);
+                  setTotpCode("");
+                }}
+              >
+                Use another account
+              </Button>
+            </form>
+          ) : (
+            <form
+              onSubmit={handleSubmit((d) => performLogin(d.email, d.password))}
+              className="space-y-4"
+            >
+              <div className="space-y-1.5">
+                <Label htmlFor="email">Email address</Label>
+                <Input id="email" type="email" {...register("email")} placeholder="you@company.com" />
+                {errors.email && <p className="text-[11px] text-[#DC4545]">{errors.email.message}</p>}
+              </div>
 
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? "Signing in..." : "Sign in"} <ArrowRight className="h-4 w-4" />
-            </Button>
-          </form>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="password">Password</Label>
+                  <Link href="/forgot-password" className="text-[11px] font-medium text-[#635BFF] hover:underline">
+                    Forgot password?
+                  </Link>
+                </div>
+                <Input id="password" type="password" {...register("password")} placeholder="••••••••" />
+                {errors.password && <p className="text-[11px] text-[#DC4545]">{errors.password.message}</p>}
+              </div>
+
+              <Button type="submit" className="w-full" disabled={loading}>
+                {loading ? "Signing in..." : "Sign in"} <ArrowRight className="h-4 w-4" />
+              </Button>
+            </form>
+          )}
 
           {isDemoModeEnabled && (
             <div className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4">

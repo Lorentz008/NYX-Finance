@@ -8,11 +8,15 @@ import {
   getOrganizationBillingSnapshot,
 } from "@/lib/billing/entitlements";
 import {
+  createRazorpaySaasOrder,
   createStripeSaasCheckoutSession,
   createStripeSaasPortalSession,
+  getRazorpayBillingReadiness,
   getStripeBillingReadiness,
   getStripePriceIdForTier,
+  verifyRazorpaySaasSignature,
 } from "@/lib/billing/stripe-billing";
+import { calculatePlatformCommissionSummary } from "@/lib/billing/platform-commission";
 import { recordAuditLog } from "@/lib/audit";
 
 const actionSchema = z.discriminatedUnion("action", [
@@ -25,6 +29,17 @@ const actionSchema = z.discriminatedUnion("action", [
     planTier: z.enum(["STARTER", "GROWTH", "BUSINESS"]),
   }),
   z.object({
+    action: z.literal("create_razorpay_order"),
+    planTier: z.enum(["STARTER", "GROWTH", "BUSINESS"]),
+  }),
+  z.object({
+    action: z.literal("verify_razorpay_upgrade"),
+    planTier: z.enum(["STARTER", "GROWTH", "BUSINESS"]),
+    razorpayOrderId: z.string().min(4),
+    razorpayPaymentId: z.string().min(4),
+    razorpaySignature: z.string().min(8),
+  }),
+  z.object({
     action: z.literal("create_portal_session"),
   }),
 ]);
@@ -32,12 +47,21 @@ const actionSchema = z.discriminatedUnion("action", [
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireTenantContext(req, "billing:read");
-    const snapshot = await getOrganizationBillingSnapshot(ctx.organization.id);
+    const [snapshot, platformFeeSummary] = await Promise.all([
+      getOrganizationBillingSnapshot(ctx.organization.id),
+      calculatePlatformCommissionSummary({
+        organizationId: ctx.organization.id,
+        currency: ctx.organization.currency,
+      }),
+    ]);
     const readiness = getStripeBillingReadiness();
+    const razorpayBilling = getRazorpayBillingReadiness();
 
     return NextResponse.json({
       ...snapshot,
       stripeBilling: readiness,
+      razorpayBilling,
+      platformFeeSummary,
       mode: ctx.organization.mode,
     });
   } catch (err) {
@@ -129,6 +153,71 @@ export async function POST(req: NextRequest) {
       });
 
       return NextResponse.json({ checkoutUrl: session.url, sessionId: session.sessionId });
+    }
+
+    if (parsed.action === "create_razorpay_order") {
+      const rp = getRazorpayBillingReadiness();
+      if (!rp.configured) {
+        throw new HttpError(
+          503,
+          "RAZORPAY_BILLING_NOT_CONFIGURED",
+          "RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are not configured on this server."
+        );
+      }
+
+      const order = await createRazorpaySaasOrder({
+        organizationId: ctx.organization.id,
+        targetTier: parsed.planTier,
+      });
+
+      return NextResponse.json({
+        orderId: order.orderId,
+        amountPaise: order.amountPaise,
+        currency: order.currency,
+        keyId: order.keyId,
+        organizationName: ctx.organization.name,
+        customerEmail: ctx.userEmail || ctx.organization.supportEmail,
+      });
+    }
+
+    if (parsed.action === "verify_razorpay_upgrade") {
+      const valid = verifyRazorpaySaasSignature({
+        orderId: parsed.razorpayOrderId,
+        paymentId: parsed.razorpayPaymentId,
+        signature: parsed.razorpaySignature,
+      });
+      if (!valid) {
+        throw new HttpError(401, "INVALID_SIGNATURE", "Invalid Razorpay payment signature.");
+      }
+
+      const sub = await changeOrganizationPlan({
+        organizationId: ctx.organization.id,
+        targetTier: parsed.planTier,
+        status: "ACTIVE",
+      });
+
+      await recordAuditLog({
+        organizationId: ctx.organization.id,
+        actorId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "billing.razorpay_plan_upgraded",
+        resourceType: "OrganizationSubscription",
+        resourceId: sub.id,
+        metadata: {
+          planTier: parsed.planTier,
+          razorpayOrderId: parsed.razorpayOrderId,
+          razorpayPaymentId: parsed.razorpayPaymentId,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      const snapshot = await getOrganizationBillingSnapshot(ctx.organization.id);
+      return NextResponse.json({
+        updated: true,
+        ...snapshot,
+        stripeBilling: getStripeBillingReadiness(),
+        razorpayBilling: getRazorpayBillingReadiness(),
+      });
     }
 
     // create_portal_session

@@ -91,6 +91,13 @@ export default function MobileMoreScreen() {
           </View>
           <Text style={styles.chevron}>Open ›</Text>
         </Pressable>
+        <Pressable style={styles.navRow} onPress={() => router.push("/campus-fees")}>
+          <View>
+            <Text style={styles.orgName}>Campus Fees</Text>
+            <Text style={styles.orgMeta}>Student fee ledger &amp; one-tap reminders</Text>
+          </View>
+          <Text style={styles.chevron}>Open ›</Text>
+        </Pressable>
         <Pressable style={styles.navRow} onPress={() => router.push("/customers")}>
           <View>
             <Text style={styles.orgName}>Customers CRM</Text>

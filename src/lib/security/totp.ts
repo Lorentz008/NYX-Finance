@@ -1,4 +1,7 @@
 import crypto from "crypto";
+import { prisma } from "@/lib/prisma";
+import { decryptString, encryptString } from "@/lib/security/encryption";
+import { sha256Hex } from "@/lib/crypto";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -24,7 +27,7 @@ export function base32Encode(buffer: Buffer): string {
 }
 
 export function base32Decode(input: string): Buffer {
-  const cleaned = input.trim().toUpperCase().replace(/=+$/, "").replace(/\s+/g, "");
+  const cleaned = input.trim().toUpperCase().replace(/=+$/g, "").replace(/\s+/g, "");
   let bits = 0;
   let value = 0;
   const bytes: number[] = [];
@@ -122,4 +125,185 @@ export function verifyTotpCode(params: {
   }
 
   return false;
+}
+
+export function generateRecoveryCodes(count = 8): string[] {
+  const codes: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const raw = crypto.randomBytes(5).toString("hex").toUpperCase();
+    codes.push(`${raw.slice(0, 5)}-${raw.slice(5, 10)}`);
+  }
+  return codes;
+}
+
+function hashRecoveryCode(email: string, code: string): string {
+  const normalized = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return sha256Hex(`nyx_totp_recovery:${email.toLowerCase()}:${normalized}`);
+}
+
+export async function getUserTwoFactorStatus(email: string): Promise<{
+  enabled: boolean;
+  pendingSetup: boolean;
+  remainingRecoveryCodes: number;
+  enabledAt: string | null;
+}> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const [activeRow, pendingRow, remainingRecoveryCodes] = await Promise.all([
+    prisma.verificationToken.findFirst({
+      where: { email: normalizedEmail, type: "TOTP_ACTIVE", usedAt: null },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.verificationToken.findFirst({
+      where: {
+        email: normalizedEmail,
+        type: "TOTP_PENDING",
+        usedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.verificationToken.count({
+      where: { email: normalizedEmail, type: "TOTP_RECOVERY", usedAt: null },
+    }),
+  ]);
+
+  return {
+    enabled: Boolean(activeRow),
+    pendingSetup: Boolean(pendingRow),
+    remainingRecoveryCodes,
+    enabledAt: activeRow ? activeRow.createdAt.toISOString() : null,
+  };
+}
+
+export async function startUserTwoFactorSetup(email: string): Promise<{
+  secret: string;
+  otpauthUri: string;
+}> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const secret = generateTotpSecret();
+  const encryptedSecret = encryptString(secret);
+
+  await prisma.verificationToken.deleteMany({
+    where: { email: normalizedEmail, type: "TOTP_PENDING" },
+  });
+
+  await prisma.verificationToken.create({
+    data: {
+      email: normalizedEmail,
+      tokenHash: `totp_p:${encryptedSecret}`,
+      type: "TOTP_PENDING",
+      expiresAt: new Date(Date.now() + 30 * 60_000),
+    },
+  });
+
+  return {
+    secret,
+    otpauthUri: buildOtpAuthUri({
+      issuer: "NYX Finance",
+      accountName: normalizedEmail,
+      secret,
+    }),
+  };
+}
+
+export async function confirmAndEnableUserTwoFactor(params: {
+  email: string;
+  code: string;
+}): Promise<{ enabled: boolean; recoveryCodes: string[] }> {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const pending = await prisma.verificationToken.findFirst({
+    where: {
+      email: normalizedEmail,
+      type: "TOTP_PENDING",
+      usedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!pending || !pending.tokenHash.startsWith("totp_p:")) {
+    return { enabled: false, recoveryCodes: [] };
+  }
+
+  const secret = decryptString(pending.tokenHash.slice("totp_p:".length));
+  if (!verifyTotpCode({ secret, token: params.code })) {
+    return { enabled: false, recoveryCodes: [] };
+  }
+
+  const recoveryCodes = generateRecoveryCodes(8);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.verificationToken.deleteMany({
+      where: {
+        email: normalizedEmail,
+        type: { in: ["TOTP_ACTIVE", "TOTP_PENDING", "TOTP_RECOVERY"] },
+      },
+    });
+
+    await tx.verificationToken.create({
+      data: {
+        email: normalizedEmail,
+        tokenHash: `totp_a:${encryptString(secret)}`,
+        type: "TOTP_ACTIVE",
+        expiresAt: new Date("2099-12-31T23:59:59.000Z"),
+      },
+    });
+
+    for (const rc of recoveryCodes) {
+      await tx.verificationToken.create({
+        data: {
+          email: normalizedEmail,
+          tokenHash: hashRecoveryCode(normalizedEmail, rc),
+          type: "TOTP_RECOVERY",
+          expiresAt: new Date("2099-12-31T23:59:59.000Z"),
+        },
+      });
+    }
+  });
+
+  return { enabled: true, recoveryCodes };
+}
+
+export async function verifyUserTwoFactorChallenge(params: {
+  email: string;
+  code: string;
+}): Promise<{ verified: boolean; usedRecoveryCode: boolean }> {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const activeRow = await prisma.verificationToken.findFirst({
+    where: { email: normalizedEmail, type: "TOTP_ACTIVE", usedAt: null },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!activeRow || !activeRow.tokenHash.startsWith("totp_a:")) {
+    return { verified: true, usedRecoveryCode: false };
+  }
+
+  const clean = params.code.trim();
+  const secret = decryptString(activeRow.tokenHash.slice("totp_a:".length));
+  if (verifyTotpCode({ secret, token: clean })) {
+    return { verified: true, usedRecoveryCode: false };
+  }
+
+  const recHash = hashRecoveryCode(normalizedEmail, clean);
+  const updated = await prisma.verificationToken.updateMany({
+    where: {
+      email: normalizedEmail,
+      type: "TOTP_RECOVERY",
+      tokenHash: recHash,
+      usedAt: null,
+    },
+    data: { usedAt: new Date() },
+  });
+
+  return { verified: updated.count > 0, usedRecoveryCode: updated.count > 0 };
+}
+
+export async function disableUserTwoFactor(email: string): Promise<void> {
+  const normalizedEmail = email.trim().toLowerCase();
+  await prisma.verificationToken.deleteMany({
+    where: {
+      email: normalizedEmail,
+      type: { in: ["TOTP_ACTIVE", "TOTP_PENDING", "TOTP_RECOVERY"] },
+    },
+  });
 }

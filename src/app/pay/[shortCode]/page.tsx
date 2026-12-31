@@ -55,6 +55,10 @@ interface PublicLinkData {
     mode: string;
     hostedUrl: string | null;
   };
+  paypalCheckout?: {
+    available: boolean;
+    mode: string;
+  };
   branding?: {
     brandDisplayName: string;
     primaryColorHex: string;
@@ -95,6 +99,7 @@ export default function PublicPaymentLinkPage() {
   const [submitting, setSubmitting] = useState(false);
   const [razorpayBusy, setRazorpayBusy] = useState(false);
   const [stripeBusy, setStripeBusy] = useState(false);
+  const [paypalBusy, setPaypalBusy] = useState(false);
   const [stripeMounted, setStripeMounted] = useState(false);
   const [stripeIntentId, setStripeIntentId] = useState<string | null>(null);
   const [stripeRuntime, setStripeRuntime] = useState<{
@@ -139,9 +144,62 @@ export default function PublicPaymentLinkPage() {
   }
 
   useEffect(() => {
-    if (shortCode) loadLink();
+    if (!shortCode) return;
+    loadLink();
+
+    const params = new URLSearchParams(window.location.search);
+    const paypalToken = params.get("token");
+    if (params.get("paypalReturn") === "1" && paypalToken) {
+      void (async () => {
+        setPaypalBusy(true);
+        try {
+          const res = await fetch(`/api/pay/${shortCode}/paypal-verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ paypalOrderId: paypalToken }),
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json?.error?.message || "PayPal capture failed.");
+          setReceipt({ ...json.payment, verified: true, providerLabel: "PayPal" });
+          setLink((prev) => (prev ? { ...prev, ...json.paymentLink } : prev));
+          toast.success("Payment captured and verified via PayPal");
+          window.history.replaceState({}, "", `/pay/${shortCode}`);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Could not verify PayPal payment");
+        } finally {
+          setPaypalBusy(false);
+        }
+      })();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shortCode]);
+
+  async function handlePayPalCheckout() {
+    if (!link) return;
+    setPaypalBusy(true);
+    try {
+      const amountMinor = link.allowPartial ? parseMajorToMinor(partialMajor, link.currency) : undefined;
+      const res = await fetch(`/api/pay/${shortCode}/paypal-order`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amountMinor,
+          customerName: customerName || undefined,
+          customerEmail: customerEmail || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not initialize PayPal Checkout");
+      if (json.approvalUrl) {
+        window.location.href = json.approvalUrl;
+        return;
+      }
+      throw new Error("PayPal approval link unavailable.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "PayPal initialization failed");
+      setPaypalBusy(false);
+    }
+  }
 
   async function handlePay(e: React.FormEvent) {
     e.preventDefault();
@@ -646,6 +704,31 @@ export default function PublicPaymentLinkPage() {
                       )}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Live PayPal Checkout */}
+              {link.paypalCheckout?.available && (
+                <div className="space-y-3 rounded-xl border border-[#003087]/25 bg-[#F0F6FF] p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-[#172033]">
+                      Pay Globally with PayPal (Cards &amp; PayPal Wallet)
+                    </div>
+                    <span className="rounded bg-[#003087] px-2 py-0.5 text-[10px] font-semibold text-white">
+                      PayPal {link.paypalCheckout.mode}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    className="w-full bg-[#0070BA] text-white hover:bg-[#005EA6]"
+                    disabled={paypalBusy}
+                    onClick={handlePayPalCheckout}
+                  >
+                    <CreditCard className="mr-1.5 h-4 w-4" />
+                    {paypalBusy
+                      ? "Connecting to PayPal..."
+                      : `Pay ${formatMoney(remainingMinor, link.currency)} with PayPal`}
+                  </Button>
                 </div>
               )}
 
