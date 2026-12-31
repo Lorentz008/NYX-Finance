@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, QrCode, Save, CheckCircle2 } from "lucide-react";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
+import { QrCode, Building2, Save, CheckCircle2 } from "lucide-react";
 import { SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,6 +28,7 @@ interface ReceivingProfileDto {
 
 export function ReceivingBankCard() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const { data, isLoading } = useQuery<{
     profile: ReceivingProfileDto;
     upiReady: boolean;
@@ -52,8 +54,15 @@ export function ReceivingBankCard() {
   const [swiftOrBic, setSwiftOrBic] = useState("");
   const [iban, setIban] = useState("");
   const [bankCurrency, setBankCurrency] = useState("INR");
+  const bankCurrencyTouchedRef = useRef(false);
   const [instructions, setInstructions] = useState("");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (activeOrg?.currency && !data?.profile?.bankName && !bankCurrencyTouchedRef.current) {
+      setBankCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency, data?.profile?.bankName]);
 
   useEffect(() => {
     const p = data?.profile;
@@ -245,7 +254,10 @@ export function ReceivingBankCard() {
                   <Select
                     id="recv-curr"
                     value={bankCurrency}
-                    onChange={(e) => setBankCurrency(e.target.value)}
+                    onChange={(e) => {
+                      bankCurrencyTouchedRef.current = true;
+                      setBankCurrency(e.target.value);
+                    }}
                   >
                     {Object.values(SUPPORTED_CURRENCIES).map((c) => (
                       <option key={c.code} value={c.code}>

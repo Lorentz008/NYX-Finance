@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { FileText, Plus, Search, Download, Trash2 } from "lucide-react";
-import { formatMoney, parseMajorToMinor, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
+import { formatMoney, getCurrencyDecimals, parseMajorToMinor, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -56,12 +57,14 @@ interface DraftLine {
 
 export default function InvoicesPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("ALL");
   const [open, setOpen] = useState(false);
 
   const [customerId, setCustomerId] = useState("");
   const [currency, setCurrency] = useState("USD");
+  const currencyInitializedRef = useRef(false);
   const [dueAt, setDueAt] = useState("");
   const [paymentTerms, setPaymentTerms] = useState("Net 15");
   const [notes, setNotes] = useState("");
@@ -92,6 +95,13 @@ export default function InvoicesPage() {
     queryFn: async () => (await fetch("/api/v1/products?activeOnly=true")).json(),
   });
 
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
+
   function updateLine(idx: number, patch: Partial<DraftLine>) {
     setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
   }
@@ -102,10 +112,11 @@ export default function InvoicesPage() {
       updateLine(idx, { productId: "" });
       return;
     }
+    const dec = getCurrencyDecimals(prod.currency || currency);
     updateLine(idx, {
       productId,
       description: prod.name,
-      unitPriceMajor: (prod.unitPriceMinor / 100).toFixed(2),
+      unitPriceMajor: (prod.unitPriceMinor / 10 ** dec).toFixed(dec),
       taxPercent: (prod.taxRateBps / 100).toFixed(2),
     });
   }

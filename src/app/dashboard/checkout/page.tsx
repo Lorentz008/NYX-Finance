@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { ShieldCheck, Plus, ExternalLink, Copy } from "lucide-react";
 import { formatMoney, parseMajorToMinor, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
@@ -44,9 +45,12 @@ interface IntegrationsSummary {
 
 export default function CheckoutPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [open, setOpen] = useState(false);
   const [providerConnectionId, setProviderConnectionId] = useState("");
   const [currency, setCurrency] = useState("USD");
+  const currencyInitializedRef = useRef(false);
+  const channelInitializedRef = useRef(false);
   const [amountMajor, setAmountMajor] = useState("99.00");
   const [description, setDescription] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
@@ -71,14 +75,43 @@ export default function CheckoutPage() {
     },
   });
 
+  const { data: receivingData } = useQuery<{ upiReady: boolean; bankReady: boolean }>({
+    queryKey: ["receiving-profile"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/receiving-accounts");
+      if (!res.ok) return { upiReady: false, bankReady: false };
+      return res.json();
+    },
+  });
+
   const activeConnections = (integrationsData?.connections ?? []).filter(
     (c) => c.connectionStatus !== "DISCONNECTED" && c.provider !== "CSV"
   );
+
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
+
+  useEffect(() => {
+    if (channelInitializedRef.current) return;
+    const firstConn = activeConnections[0];
+    if (receivingData?.upiReady || receivingData?.bankReady) {
+      channelInitializedRef.current = true;
+      setProviderConnectionId("__DIRECT_BANK_UPI__");
+    } else if (firstConn) {
+      channelInitializedRef.current = true;
+      setProviderConnectionId(firstConn.id);
+    }
+  }, [receivingData?.upiReady, receivingData?.bankReady, activeConnections]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
     try {
+      const isDirect = providerConnectionId === "__DIRECT_BANK_UPI__";
       const amountMinor = parseMajorToMinor(amountMajor, currency);
       const res = await fetch("/api/v1/checkout", {
         method: "POST",
@@ -86,10 +119,12 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           amountMinor,
           currency,
+          channel: isDirect ? "DIRECT_BANK_UPI" : providerConnectionId ? "PROVIDER" : "SANDBOX",
           description: description.trim() || undefined,
           customerEmail: customerEmail.trim() || undefined,
           referenceId: referenceId.trim() || undefined,
-          providerConnectionId: providerConnectionId || undefined,
+          providerConnectionId:
+            isDirect || !providerConnectionId ? undefined : providerConnectionId,
         }),
       });
       const json = await res.json();
@@ -223,6 +258,11 @@ export default function CheckoutPage() {
                 onChange={(e) => setProviderConnectionId(e.target.value)}
                 className="flex h-9 w-full rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] px-3 text-xs"
               >
+                {(receivingData?.upiReady || receivingData?.bankReady) && (
+                  <option value="__DIRECT_BANK_UPI__">
+                    Direct Bank / UPI Link (0% Fee → Bank)
+                  </option>
+                )}
                 <option value="">NYX TEST Sandbox Checkout</option>
                 {activeConnections.map((c) => (
                   <option key={c.id} value={c.id}>

@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import {
   GraduationCap,
   Upload,
@@ -108,6 +109,7 @@ interface CampusFeesResponse {
 
 export default function CampusFeesPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [campaignFilter, setCampaignFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [search, setSearch] = useState("");
@@ -117,6 +119,14 @@ export default function CampusFeesPage() {
   const [campaignTitle, setCampaignTitle] = useState("Odd Semester Tuition & Hostel Fee");
   const [academicTerm, setAcademicTerm] = useState("2026-27");
   const [currency, setCurrency] = useState("INR");
+  const currencyInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
   const [dueAt, setDueAt] = useState("");
   const [allowPartial, setAllowPartial] = useState(true);
   const [channelChoice, setChannelChoice] = useState("__DIRECT_BANK_UPI__");

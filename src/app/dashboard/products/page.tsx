@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { Package, Plus, Search, Archive } from "lucide-react";
 import { formatMoney, parseMajorToMinor, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
@@ -33,6 +34,7 @@ interface ProductRow {
 
 export default function ProductsPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
 
@@ -41,6 +43,14 @@ export default function ProductsPage() {
   const [sku, setSku] = useState("");
   const [type, setType] = useState<"SERVICE" | "PRODUCT">("SERVICE");
   const [currency, setCurrency] = useState("USD");
+  const currencyInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
   const [priceMajor, setPriceMajor] = useState("99.00");
   const [taxPercent, setTaxPercent] = useState("0");
   const [taxCode, setTaxCode] = useState("");

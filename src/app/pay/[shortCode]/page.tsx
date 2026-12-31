@@ -927,8 +927,8 @@ export default function PublicPaymentLinkPage() {
                 </div>
               )}
 
-              {/* Simulated Sandbox Checkout (only when link is TEST / simulated) */}
-              {(link.isSimulated || link.organization.mode === "TEST") && (
+              {/* Simulated Sandbox Checkout (only when link explicitly targets Mock Sandbox) */}
+              {link.isSimulated && (
                 <form onSubmit={handlePay} className="space-y-4">
                   {link.allowPartial && (
                     <div className="space-y-1.5">

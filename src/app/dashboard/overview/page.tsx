@@ -376,11 +376,13 @@ export default function DashboardOverviewPage() {
               </Select>
             </div>
           )}
-          <Button size="sm" onClick={handleQuickSimulate} disabled={simulating}>
-            <Plus className="h-3.5 w-3.5" />
-            {simulating ? "Simulating..." : "Simulate payment"}
-          </Button>
-          <Button asChild size="sm" variant="secondary">
+          {data.organization.mode === "TEST" && (
+            <Button size="sm" onClick={handleQuickSimulate} disabled={simulating}>
+              <Plus className="h-3.5 w-3.5" />
+              {simulating ? "Simulating..." : "Simulate payment"}
+            </Button>
+          )}
+          <Button asChild size="sm" variant={data.organization.mode === "LIVE" ? "default" : "secondary"}>
             <Link href="/dashboard/payment-links">
               <Link2 className="h-3.5 w-3.5" /> Payment link
             </Link>
@@ -406,7 +408,7 @@ export default function DashboardOverviewPage() {
                     Quick-Start Your {data.organization.name} Financial OS
                   </h2>
                   <p className="mt-0.5 text-xs text-[#64748B]">
-                    Connect your payment processor or upload a CSV to populate live metrics, reconciliation, and accounting exports.
+                    Configure your UPI VPA / Bank receiving details, connect Razorpay/Stripe or upload a CSV to populate live metrics and exports.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -414,10 +416,10 @@ export default function DashboardOverviewPage() {
                     <Link href="/dashboard/onboarding">1. Business Profile</Link>
                   </Button>
                   <Button asChild size="sm">
-                    <Link href="/dashboard/integrations">2. Connect Provider / CSV</Link>
+                    <Link href="/dashboard/settings">2. UPI / Bank &amp; Integrations</Link>
                   </Button>
                   <Button asChild size="sm" variant="secondary">
-                    <Link href="/dashboard/reports">3. Reports &amp; Exports</Link>
+                    <Link href="/dashboard/payment-links">3. Create Payment Link</Link>
                   </Button>
                 </div>
               </div>

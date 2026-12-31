@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { toast } from "sonner";
 import {
   CheckCircle2,
@@ -89,6 +90,7 @@ interface IntegrationsSummary {
 
 export default function BridalOrdersPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [stageFilter, setStageFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [openCreate, setOpenCreate] = useState(false);
@@ -110,7 +112,15 @@ export default function BridalOrdersPage() {
   const [studioLocation, setStudioLocation] = useState("Flagship Showroom");
   const [measurementsNote, setMeasurementsNote] = useState("");
   const [currency, setCurrency] = useState("INR");
+  const currencyInitializedRef = useRef(false);
   const [totalMajor, setTotalMajor] = useState("250000");
+
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
   const [advancePercent, setAdvancePercent] = useState("50");
   const [taxRateBps, setTaxRateBps] = useState("1800");
   const [channelSelection, setChannelSelection] = useState("__DIRECT_BANK_UPI__");

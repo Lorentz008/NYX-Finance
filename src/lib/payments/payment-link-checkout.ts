@@ -96,6 +96,14 @@ export async function processPaymentLinkAttempt(params: {
       );
     }
 
+    if (!link.isSimulated) {
+      throw new HttpError(
+        400,
+        "SIMULATION_DISABLED_ON_LIVE_LINK",
+        "Simulated checkout is disabled for Direct Bank/UPI and live gateway payment links. Pay via the configured payment channel or submit a UTR reference."
+      );
+    }
+
     const remainingMinor = Math.max(0, link.amountMinor - link.amountPaidMinor);
     const payAmount = params.amountMinor ?? remainingMinor;
 

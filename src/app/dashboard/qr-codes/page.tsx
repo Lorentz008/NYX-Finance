@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { QrCode, Plus, Copy, ExternalLink, Ban, CheckCircle2 } from "lucide-react";
 import { formatMoney, parseMajorToMinor, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
@@ -53,6 +54,7 @@ interface IntegrationsSummary {
 
 export default function QrCodesPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [createOpen, setCreateOpen] = useState(false);
   const [previewQr, setPreviewQr] = useState<QrCodeItem | null>(null);
   const [recordQr, setRecordQr] = useState<QrCodeItem | null>(null);
@@ -67,6 +69,8 @@ export default function QrCodesPage() {
   const [qrType, setQrType] = useState("FIXED_AMOUNT");
   const [usageMode, setUsageMode] = useState("SINGLE_USE");
   const [currency, setCurrency] = useState("USD");
+  const currencyInitializedRef = useRef(false);
+  const channelInitializedRef = useRef(false);
   const [amountMajor, setAmountMajor] = useState("25.00");
   const [providerConnectionId, setProviderConnectionId] = useState("");
   const [referenceId, setReferenceId] = useState("");
@@ -106,6 +110,26 @@ export default function QrCodesPage() {
   const activeConnections = (integrationsData?.connections ?? []).filter(
     (c) => c.connectionStatus !== "DISCONNECTED" && c.provider !== "CSV"
   );
+
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
+
+  useEffect(() => {
+    if (channelInitializedRef.current) return;
+    const firstConn = activeConnections[0];
+    if (receivingData?.upiReady && (activeOrg?.currency || currency).toUpperCase() === "INR") {
+      channelInitializedRef.current = true;
+      setProviderConnectionId("__DIRECT_UPI__");
+      setCurrency("INR");
+    } else if (firstConn) {
+      channelInitializedRef.current = true;
+      setProviderConnectionId(firstConn.id);
+    }
+  }, [receivingData?.upiReady, activeConnections, activeOrg?.currency, currency]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();

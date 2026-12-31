@@ -8,11 +8,13 @@ import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { generateShortCode } from "@/lib/crypto";
 import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
+import { extractReceivingProfileFromAddress } from "@/lib/payments/upi-and-bank";
 import { recordAuditLog } from "@/lib/audit";
 
 const createCheckoutSchema = z.object({
   amountMinor: z.number().int().positive().max(1_000_000_000),
   currency: currencyCodeSchema.optional(),
+  channel: z.enum(["PROVIDER", "DIRECT_BANK_UPI", "SANDBOX"]).optional(),
   description: z.string().trim().max(240).optional(),
   customerEmail: z.string().email().optional().or(z.literal("")),
   customerName: z.string().trim().max(100).optional(),
@@ -121,11 +123,73 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ paymentRequest: created }, { status: 201 });
     }
 
+    if (parsed.channel === "DIRECT_BANK_UPI") {
+      const profile = extractReceivingProfileFromAddress(ctx.organization.address);
+      const upiOk =
+        profile.upiEnabled && Boolean(profile.upiVpa) && currency.toUpperCase() === "INR";
+      const bankOk = profile.bankTransferEnabled && Boolean(profile.bankName);
+      if (!upiOk && !bankOk) {
+        throw new HttpError(
+          400,
+          "RECEIVING_ACCOUNT_REQUIRED",
+          "Configure your business UPI ID (for INR) or receiving bank account under Settings / Integrations first."
+        );
+      }
+
+      const link = await prisma.paymentLink.create({
+        data: {
+          organizationId: ctx.organization.id,
+          customerId,
+          shortCode: generateShortCode("chk"),
+          provider: "direct_bank_upi",
+          mode: ctx.organization.mode,
+          title: parsed.description || "Hosted Checkout Request",
+          description: parsed.description || null,
+          amountMinor: parsed.amountMinor,
+          currency,
+          customerName: parsed.customerName || null,
+          customerEmail: normalizedEmail || null,
+          referenceId: parsed.referenceId || null,
+          invoiceId: parsed.invoiceId || null,
+          isSimulated: false,
+        },
+      });
+
+      const created = await prisma.paymentRequest.create({
+        data: {
+          organizationId: ctx.organization.id,
+          customerId,
+          invoiceId: parsed.invoiceId || null,
+          provider: "direct_bank_upi",
+          providerSessionId: link.id,
+          checkoutUrl: `${appUrl}/pay/${link.shortCode}`,
+          amountMinor: parsed.amountMinor,
+          currency,
+          status: "CREATED",
+          description: parsed.description || null,
+          mode: ctx.organization.mode,
+          isSimulated: false,
+        },
+      });
+
+      await recordAuditLog({
+        organizationId: ctx.organization.id,
+        actorId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "checkout.direct_bank_upi_created",
+        resourceType: "PaymentRequest",
+        resourceId: created.id,
+        ipAddress: getClientIp(req),
+      });
+
+      return NextResponse.json({ paymentRequest: created }, { status: 201 });
+    }
+
     if (ctx.organization.mode === "LIVE") {
       throw new HttpError(
         400,
         "PROVIDER_REQUIRED",
-        "Select a connected Stripe or Razorpay provider for LIVE checkout requests."
+        "Select Direct Bank/UPI Receiving or a connected Stripe/Razorpay provider for LIVE checkout requests."
       );
     }
 

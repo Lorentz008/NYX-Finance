@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { Wallet, Plus, Upload, Paperclip, FileSpreadsheet } from "lucide-react";
 import { formatMoney, parseMajorToMinor, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
@@ -56,6 +57,7 @@ const CATEGORIES = [
 
 export default function ExpensesPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [category, setCategory] = useState("ALL");
   const [month, setMonth] = useState("");
   const [open, setOpen] = useState(false);
@@ -63,6 +65,14 @@ export default function ExpensesPage() {
   const [vendor, setVendor] = useState("");
   const [newCategory, setNewCategory] = useState("SOFTWARE");
   const [currency, setCurrency] = useState("USD");
+  const currencyInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
   const [amountMajor, setAmountMajor] = useState("49.00");
   const [taxMajor, setTaxMajor] = useState("0.00");
   const [storeLocationTag, setStoreLocationTag] = useState("");

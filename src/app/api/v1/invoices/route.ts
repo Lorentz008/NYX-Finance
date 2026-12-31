@@ -8,6 +8,7 @@ import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { computeInvoiceTotals } from "@/lib/invoices/calculations";
 import { generateShortCode } from "@/lib/crypto";
+import { extractReceivingProfileFromAddress } from "@/lib/payments/upi-and-bank";
 import { recordAuditLog } from "@/lib/audit";
 
 const invoiceLineSchema = z.object({
@@ -93,6 +94,26 @@ export async function POST(req: NextRequest) {
     const invoiceNumber = `INV-${year}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const initialStatus: InvoiceStatus = parsed.issueImmediately ? "ISSUED" : "DRAFT";
 
+    const receivingProfile = extractReceivingProfileFromAddress(ctx.organization.address);
+    const directUpiOrBankReady =
+      (receivingProfile.upiEnabled &&
+        Boolean(receivingProfile.upiVpa) &&
+        currency.toUpperCase() === "INR") ||
+      (receivingProfile.bankTransferEnabled && Boolean(receivingProfile.bankName));
+
+    const activePsp =
+      parsed.attachPaymentLink && !directUpiOrBankReady
+        ? await prisma.providerConnection.findFirst({
+            where: {
+              organizationId: ctx.organization.id,
+              provider: { in: ["RAZORPAY", "STRIPE", "PAYPAL"] },
+              connectionStatus: { not: "DISCONNECTED" },
+            },
+            orderBy: { createdAt: "asc" },
+            select: { id: true, provider: true, mode: true },
+          })
+        : null;
+
     const created = await prisma.$transaction(async (tx) => {
       let paymentLinkId: string | null = null;
 
@@ -101,9 +122,14 @@ export async function POST(req: NextRequest) {
           data: {
             organizationId: ctx.organization.id,
             customerId: customer.id,
+            providerConnectionId: activePsp?.id || null,
             shortCode: generateShortCode("inv"),
-            provider: "mock",
-            mode: ctx.organization.mode,
+            provider: directUpiOrBankReady
+              ? "direct_bank_upi"
+              : activePsp
+                ? activePsp.provider.toLowerCase()
+                : "mock",
+            mode: activePsp ? activePsp.mode : ctx.organization.mode,
             title: `Invoice ${invoiceNumber}`,
             description: `Payment for ${invoiceNumber}`,
             amountMinor: computed.totalMinor,
@@ -114,7 +140,7 @@ export async function POST(req: NextRequest) {
             customerEmail: customer.email,
             customerPhone: customer.phone,
             expiresAt: parsed.dueAt ? new Date(parsed.dueAt) : null,
-            isSimulated: ctx.organization.mode === "TEST",
+            isSimulated: directUpiOrBankReady || activePsp ? false : ctx.organization.mode === "TEST",
           },
         });
         paymentLinkId = link.id;

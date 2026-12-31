@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { toast } from "sonner";
 import { Plus, Copy, ExternalLink, Link2, Ban, QrCode, Share2, Mail } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -56,6 +57,7 @@ interface IntegrationsSummary {
 
 export default function PaymentLinksPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [open, setOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [cancelTarget, setCancelTarget] = useState<PaymentLinkRow | null>(null);
@@ -63,6 +65,8 @@ export default function PaymentLinksPage() {
 
   const [providerConnectionId, setProviderConnectionId] = useState("");
   const [currency, setCurrency] = useState("USD");
+  const currencyInitializedRef = useRef(false);
+  const channelInitializedRef = useRef(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [amountMajor, setAmountMajor] = useState("49.00");
@@ -95,6 +99,25 @@ export default function PaymentLinksPage() {
       return res.json();
     },
   });
+
+  useEffect(() => {
+    if (activeOrg?.currency && !currencyInitializedRef.current) {
+      currencyInitializedRef.current = true;
+      setCurrency(activeOrg.currency);
+    }
+  }, [activeOrg?.currency]);
+
+  useEffect(() => {
+    if (channelInitializedRef.current) return;
+    const firstConn = activeConnections[0];
+    if (receivingData?.upiReady || receivingData?.bankReady) {
+      channelInitializedRef.current = true;
+      setProviderConnectionId("__DIRECT_BANK_UPI__");
+    } else if (firstConn) {
+      channelInitializedRef.current = true;
+      setProviderConnectionId(firstConn.id);
+    }
+  }, [receivingData?.upiReady, receivingData?.bankReady, activeConnections]);
 
   const { data, isLoading } = useQuery<{ paymentLinks: PaymentLinkRow[] }>({
     queryKey: ["payment-links"],
