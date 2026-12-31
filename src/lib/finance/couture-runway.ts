@@ -98,6 +98,12 @@ export interface CoutureRunwayReport {
   storeRentBurnMinor: number;
   storeRentToRevenuePct: number;
   storeRentAlert: boolean;
+  prepaidVolumeMinor: number;
+  codVolumeMinor: number;
+  codSharePct: number;
+  logisticsPackagingBurnMinor: number;
+  trueContributionMarginPct: number;
+  totalStoreCapexMinor: number;
   channelBreakdown: Array<{
     channel: string;
     orderCount: number;
@@ -113,7 +119,10 @@ export interface CoutureRunwayReport {
     bookedMinor: number;
     collectedMinor: number;
     cogsMinor: number;
+    rentMinor: number;
+    capexMinor: number;
     netMarginMinor: number;
+    estimatedPaybackMonths: number | null;
   }>;
 }
 
@@ -171,6 +180,7 @@ export async function computeCoutureRunwayReport(params: {
       select: {
         transactionType: true,
         status: true,
+        paymentMethod: true,
         grossAmountMinor: true,
         feeMinor: true,
         taxMinor: true,
@@ -194,19 +204,42 @@ export async function computeCoutureRunwayReport(params: {
   let inputGstCreditMinor = 0;
   let marketingBurnMinor = 0;
   let storeRentBurnMinor = 0;
+  let totalStoreCapexMinor = 0;
+  let logisticsPackagingBurnMinor = 0;
   const storeRentMap = new Map<string, number>();
+  const storeCapexMap = new Map<string, number>();
 
   for (const exp of allExpenses) {
     const expBase = toBase(exp.amountMinor, exp.currency);
+    const descLower = `${exp.vendor} ${exp.description || ""}`.toLowerCase();
     inputGstCreditMinor += toBase(exp.taxMinor, exp.currency);
+
+    const storeMatch = exp.description?.match(/\[Store:\s*([^\]]+)\]/i);
+    const storeKey = storeMatch?.[1]?.trim() || "Primary Flagship";
+
     if (exp.category === "MARKETING") {
       marketingBurnMinor += expBase;
     }
     if (exp.category === "RENT") {
       storeRentBurnMinor += expBase;
-      const match = exp.description?.match(/\[Store:\s*([^\]]+)\]/i);
-      const storeKey = match?.[1]?.trim() || "Primary Flagship";
       storeRentMap.set(storeKey, (storeRentMap.get(storeKey) || 0) + expBase);
+    }
+    if (
+      exp.category === "EQUIPMENT" &&
+      (descLower.includes("capex") || descLower.includes("fit-out") || descLower.includes("store"))
+    ) {
+      totalStoreCapexMinor += expBase;
+      storeCapexMap.set(storeKey, (storeCapexMap.get(storeKey) || 0) + expBase);
+    }
+    if (
+      descLower.includes("packag") ||
+      descLower.includes("courier") ||
+      descLower.includes("shipping") ||
+      descLower.includes("logistics") ||
+      descLower.includes("freight") ||
+      descLower.includes("rto")
+    ) {
+      logisticsPackagingBurnMinor += expBase;
     }
     if (exp.expenseDate >= since90d && FIXED_OVERHEAD_CATEGORIES.has(exp.category)) {
       fixedBurn90dBaseMinor += expBase;
@@ -279,7 +312,10 @@ export async function computeCoutureRunwayReport(params: {
       bookedMinor: number;
       collectedMinor: number;
       cogsMinor: number;
+      rentMinor: number;
+      capexMinor: number;
       netMarginMinor: number;
+      estimatedPaybackMonths: number | null;
     }
   >();
 
@@ -375,7 +411,10 @@ export async function computeCoutureRunwayReport(params: {
       bookedMinor: 0,
       collectedMinor: 0,
       cogsMinor: 0,
+      rentMinor: 0,
+      capexMinor: 0,
       netMarginMinor: 0,
+      estimatedPaybackMonths: null,
     };
     tr.orderCount += 1;
     tr.bookedMinor += invAmountBase;
@@ -385,15 +424,50 @@ export async function computeCoutureRunwayReport(params: {
     trunkMap.set(tag, tr);
   }
 
-  // Subtract store rent allocation from showroom / trunk-show net margins cleanly
+  // Allocate store rent & fit-out CapEx against showroom / trunk-show units
   for (const [storeName, rentMinor] of storeRentMap.entries()) {
-    const existing = trunkMap.get(storeName);
-    if (existing) {
-      existing.netMarginMinor -= rentMinor;
+    const existing = trunkMap.get(storeName) || {
+      eventTag: storeName,
+      orderCount: 0,
+      bookedMinor: 0,
+      collectedMinor: 0,
+      cogsMinor: 0,
+      rentMinor: 0,
+      capexMinor: 0,
+      netMarginMinor: 0,
+      estimatedPaybackMonths: null,
+    };
+    existing.rentMinor += rentMinor;
+    existing.netMarginMinor -= rentMinor;
+    trunkMap.set(storeName, existing);
+  }
+  for (const [storeName, capexMinor] of storeCapexMap.entries()) {
+    const existing = trunkMap.get(storeName) || {
+      eventTag: storeName,
+      orderCount: 0,
+      bookedMinor: 0,
+      collectedMinor: 0,
+      cogsMinor: 0,
+      rentMinor: 0,
+      capexMinor: 0,
+      netMarginMinor: 0,
+      estimatedPaybackMonths: null,
+    };
+    existing.capexMinor += capexMinor;
+    trunkMap.set(storeName, existing);
+  }
+  for (const tr of trunkMap.values()) {
+    if (tr.capexMinor > 0 && tr.netMarginMinor > 0) {
+      const monthlyMargin = tr.netMarginMinor / observedBurnMonths;
+      tr.estimatedPaybackMonths =
+        monthlyMargin > 0 ? Math.round((tr.capexMinor / monthlyMargin) * 10) / 10 : null;
     }
   }
 
   let totalTxSuccessBaseMinor = 0;
+  let totalTxFeeBaseMinor = 0;
+  let prepaidVolumeMinor = 0;
+  let codVolumeMinor = 0;
   let returnRefundLossMinor = 0;
   let crossBorderVolumeMinor = 0;
   let crossBorderGatewayFeesMinor = 0;
@@ -407,6 +481,18 @@ export async function computeCoutureRunwayReport(params: {
       returnRefundLossMinor += grossBase;
     } else {
       totalTxSuccessBaseMinor += grossBase;
+      totalTxFeeBaseMinor += feeBase;
+      const methodUpper = (tx.paymentMethod || "").toUpperCase();
+      const provLower = (tx.provider || "").toLowerCase();
+      if (
+        methodUpper === "COD" ||
+        provLower.includes("shiprocket") ||
+        provLower.includes("delhivery")
+      ) {
+        codVolumeMinor += grossBase;
+      } else {
+        prepaidVolumeMinor += grossBase;
+      }
       if (tx.currency.toUpperCase() !== baseCurrency) {
         crossBorderVolumeMinor += grossBase;
         crossBorderGatewayFeesMinor += feeBase;
@@ -415,6 +501,22 @@ export async function computeCoutureRunwayReport(params: {
   }
 
   const totalRevenueDenominator = Math.max(totalInvoiceBaseMinor, totalTxSuccessBaseMinor);
+  const codSharePct =
+    totalTxSuccessBaseMinor > 0
+      ? Math.round((codVolumeMinor / totalTxSuccessBaseMinor) * 1000) / 10
+      : 0;
+  const trueContributionNumerator =
+    totalRevenueDenominator -
+    totalCogsMinor -
+    totalTxFeeBaseMinor -
+    logisticsPackagingBurnMinor -
+    marketingBurnMinor -
+    returnRefundLossMinor -
+    discountErosionMinor;
+  const trueContributionMarginPct =
+    totalRevenueDenominator > 0
+      ? Math.round((trueContributionNumerator / totalRevenueDenominator) * 1000) / 10
+      : 0;
   const returnRatePct =
     totalTxSuccessBaseMinor > 0
       ? Math.round((returnRefundLossMinor / totalTxSuccessBaseMinor) * 1000) / 10
@@ -484,6 +586,12 @@ export async function computeCoutureRunwayReport(params: {
     storeRentBurnMinor,
     storeRentToRevenuePct,
     storeRentAlert,
+    prepaidVolumeMinor,
+    codVolumeMinor,
+    codSharePct,
+    logisticsPackagingBurnMinor,
+    trueContributionMarginPct,
+    totalStoreCapexMinor,
     channelBreakdown: Array.from(channelMap.values()).sort(
       (a, b) => b.bookedMinor - a.bookedMinor
     ),

@@ -329,9 +329,11 @@ export default function ExpensesPage() {
           <form onSubmit={handleCreate} className="space-y-3.5">
             <div className="flex flex-wrap gap-1.5">
               {[
-                { label: "Mall Lease (18% GST)", cat: "RENT", curr: "INR", pct: 0.18, recurring: true },
-                { label: "Karigar Job-Work (5% GST)", cat: "OPERATIONS", curr: "INR", pct: 0.05, recurring: false },
-                { label: "Meta / D2C Ads (18% GST)", cat: "MARKETING", curr: "INR", pct: 0.18, recurring: false },
+                { label: "Mall Lease (18% GST)", cat: "RENT", curr: "INR", pct: 0.18, recurring: true, descPrefix: "" },
+                { label: "Store Fit-Out CapEx (18% GST)", cat: "EQUIPMENT", curr: "INR", pct: 0.18, recurring: false, descPrefix: "[CapEx] Store interior & fixtures" },
+                { label: "Karigar Job-Work (5% GST)", cat: "OPERATIONS", curr: "INR", pct: 0.05, recurring: false, descPrefix: "" },
+                { label: "Packaging & Shipping (18% GST)", cat: "OPERATIONS", curr: "INR", pct: 0.18, recurring: false, descPrefix: "[Packaging & Logistics]" },
+                { label: "Meta / D2C Ads (18% GST)", cat: "MARKETING", curr: "INR", pct: 0.18, recurring: false, descPrefix: "" },
               ].map((p) => (
                 <button
                   key={p.label}
@@ -340,6 +342,7 @@ export default function ExpensesPage() {
                     setNewCategory(p.cat);
                     setCurrency(p.curr);
                     setIsRecurring(p.recurring);
+                    if (p.descPrefix) setDescription(p.descPrefix);
                     const amt = Number.parseFloat(amountMajor);
                     if (Number.isFinite(amt) && amt > 0) {
                       setTaxMajor(((amt * p.pct) / (1 + p.pct)).toFixed(2));

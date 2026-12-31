@@ -13,6 +13,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FinOpsAnalyticsShell } from "@/components/dashboard/finops-analytics-shell";
 import { CoutureUnitEconomicsCard } from "@/components/dashboard/couture-unit-economics-card";
+import { GroupConsolidatedCard } from "@/components/dashboard/group-consolidated-card";
 import { formatCompactMoney, formatMoney } from "@/lib/money";
 
 export default function ProfitabilityAnalyticsPage() {
@@ -142,6 +143,7 @@ export default function ProfitabilityAnalyticsPage() {
             </div>
 
             <CoutureUnitEconomicsCard />
+            <GroupConsolidatedCard />
           </div>
         );
       }}

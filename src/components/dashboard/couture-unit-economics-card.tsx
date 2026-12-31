@@ -39,6 +39,12 @@ interface CoutureRunwayResponse {
     storeRentBurnMinor: number;
     storeRentToRevenuePct: number;
     storeRentAlert: boolean;
+    prepaidVolumeMinor: number;
+    codVolumeMinor: number;
+    codSharePct: number;
+    logisticsPackagingBurnMinor: number;
+    trueContributionMarginPct: number;
+    totalStoreCapexMinor: number;
     channelBreakdown: Array<{
       channel: string;
       orderCount: number;
@@ -54,7 +60,10 @@ interface CoutureRunwayResponse {
       bookedMinor: number;
       collectedMinor: number;
       cogsMinor: number;
+      rentMinor: number;
+      capexMinor: number;
       netMarginMinor: number;
+      estimatedPaybackMonths: number | null;
     }>;
   };
 }
@@ -188,12 +197,15 @@ export function CoutureUnitEconomicsCard() {
           </div>
 
           <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 text-xs">
-            <div className="font-medium text-[#64748B]">Returns, Discounts &amp; CAC</div>
-            <div className="nyx-num mt-1 text-base font-semibold text-[#D97706]">
-              {r.returnRatePct}% return rate
+            <div className="font-medium text-[#64748B]">COD Mix, Contribution &amp; Returns</div>
+            <div className="nyx-num mt-1 text-base font-semibold text-[#172033]">
+              {r.trueContributionMarginPct}% CM{" "}
+              <span className="text-[11px] font-normal text-[#64748B]">
+                ({r.codSharePct}% COD · {r.returnRatePct}% RTO)
+              </span>
             </div>
             <div className="mt-0.5 text-[11px] text-[#64748B]">
-              Ads: {formatMoney(r.marketingBurnMinor, c)} · Disc: {formatMoney(r.discountErosionMinor, c)}
+              Ads: {formatMoney(r.marketingBurnMinor, c)} · Pkg: {formatMoney(r.logisticsPackagingBurnMinor, c)}
             </div>
           </div>
         </div>
@@ -249,7 +261,8 @@ export function CoutureUnitEconomicsCard() {
                       <div>
                         <div className="font-medium text-[#172033]">{tr.eventTag}</div>
                         <div className="text-[11px] text-[#64748B]">
-                          {tr.orderCount} order(s) · Collected {formatMoney(tr.collectedMinor, c)}
+                          {tr.orderCount} order(s) · Rent {formatMoney(tr.rentMinor, c)}
+                          {tr.capexMinor > 0 ? ` · CapEx ${formatMoney(tr.capexMinor, c)}` : ""}
                         </div>
                       </div>
                       <div className="text-right">
@@ -258,6 +271,9 @@ export function CoutureUnitEconomicsCard() {
                         </div>
                         <div className="text-[11px] text-[#16A36A]">
                           Margin: {formatMoney(tr.netMarginMinor, c)}
+                          {tr.estimatedPaybackMonths !== null
+                            ? ` · Payback ${tr.estimatedPaybackMonths}m`
+                            : ""}
                         </div>
                       </div>
                     </div>
