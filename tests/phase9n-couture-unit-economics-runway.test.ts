@@ -5,6 +5,10 @@ import { prisma } from "@/lib/prisma";
 import { issueMobileSession } from "@/lib/auth-mobile";
 import { computeCoutureUnitEconomics } from "@/lib/finance/couture-runway";
 import {
+  CSV_PRESET_TEMPLATES,
+  suggestColumnMapping,
+} from "@/lib/integrations/csv/parser";
+import {
   GET as getBridalOrders,
   PATCH as patchBridalOrder,
   POST as createBridalOrder,
@@ -51,6 +55,20 @@ describe("Phase 9N — Couture Unit Economics Pure Calculations", () => {
     expect(overBudgetReseller.resellerCommissionMinor).toBe(3_500_000);
     expect(overBudgetReseller.resellerSavingsMinor).toBe(0);
     expect(overBudgetReseller.estimatedNetProfitMinor).toBe(2_500_000);
+
+    // Omnichannel COD (Shiprocket / Delhivery) & Retail Store POS (Pine Labs) CSV auto-mapping
+    const shiprocket = CSV_PRESET_TEMPLATES.find((p) => p.id === "shiprocket_cod_remittance");
+    const pineLabs = CSV_PRESET_TEMPLATES.find((p) => p.id === "pine_labs_pos");
+    expect(shiprocket).toBeDefined();
+    expect(pineLabs).toBeDefined();
+    const srMap = suggestColumnMapping(shiprocket!.sampleHeaders, "SETTLEMENTS");
+    expect(srMap.externalPayoutRef).toBe("UTR Number");
+    expect(srMap.net).toBe("Payable Amount");
+    expect(srMap.fee).toBe("Freight & COD Charges");
+    const posMap = suggestColumnMapping(pineLabs!.sampleHeaders, "TRANSACTIONS");
+    expect(posMap.fee).toBe("MDR Fee");
+    expect(posMap.amount).toBe("Gross Amount");
+    expect(posMap.externalPayoutRef).toBe("Settlement Batch ID");
   });
 });
 
@@ -247,6 +265,10 @@ describe("Phase 9N — Runway Forecasting, GST ITC & Store Credit (PostgreSQL)",
     expect(runway.netGstPayableMinor).toBe(runway.outputGstMinor - 2_288_136);
     expect(runway.trunkShowBreakdown.some((t: { eventTag: string }) => t.eventTag === "London Trunk Show")).toBe(true);
     expect(runway.trunkShowBreakdown.some((t: { eventTag: string }) => t.eventTag === "NYC Trunk Show")).toBe(true);
+    expect(runway.storeRentBurnMinor).toBe(15_000_000);
+    expect(runway.storeRentToRevenuePct).toBeGreaterThan(0);
+    expect(runway.exportZeroRatedRevenueMinor).toBeGreaterThan(0);
+    expect(runway.accumulatedItcRefundableMinor).toBeGreaterThanOrEqual(0);
 
     // Convert paid deposit into non-refundable Bespoke Store Credit instead of raw cash refund
     const creditRes = await patchBridalOrder(

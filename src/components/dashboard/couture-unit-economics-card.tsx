@@ -26,6 +26,19 @@ interface CoutureRunwayResponse {
     outputGstMinor: number;
     inputGstCreditMinor: number;
     netGstPayableMinor: number;
+    accumulatedItcRefundableMinor: number;
+    exportZeroRatedRevenueMinor: number;
+    domesticTaxableRevenueMinor: number;
+    crossBorderVolumeMinor: number;
+    crossBorderGatewayFeesMinor: number;
+    crossBorderFeePct: number;
+    marketingBurnMinor: number;
+    discountErosionMinor: number;
+    returnRefundLossMinor: number;
+    returnRatePct: number;
+    storeRentBurnMinor: number;
+    storeRentToRevenuePct: number;
+    storeRentAlert: boolean;
     channelBreakdown: Array<{
       channel: string;
       orderCount: number;
@@ -128,6 +141,59 @@ export function CoutureUnitEconomicsCard() {
             <div className="mt-1 text-[11px] text-[#64748B]">
               Output {formatMoney(r.outputGstMinor, c)} − ITC{" "}
               {formatMoney(r.inputGstCreditMinor, c)}
+            </div>
+          </div>
+        </div>
+
+        {/* Omnichannel Scale CFO Controls */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">Mall Rent / Revenue Ratio</div>
+            <div
+              className={`nyx-num mt-1 text-base font-semibold ${
+                r.storeRentAlert ? "text-[#DC4545]" : "text-[#172033]"
+              }`}
+            >
+              {r.storeRentToRevenuePct}%{" "}
+              <span className="text-[11px] font-normal text-[#64748B]">
+                ({formatMoney(r.storeRentBurnMinor, c)} lease)
+              </span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#64748B]">
+              {r.storeRentAlert ? "Exceeds 15% healthy retail lease cap" : "Target <= 15% of revenue"}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">Export LUT &amp; ITC Refundable</div>
+            <div className="nyx-num mt-1 text-base font-semibold text-[#16A36A]">
+              {formatMoney(r.accumulatedItcRefundableMinor, c)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#64748B]">
+              Zero-rated export sales: {formatMoney(r.exportZeroRatedRevenueMinor, c)}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">Cross-Border FX &amp; Fee Drag</div>
+            <div className="nyx-num mt-1 text-base font-semibold text-[#172033]">
+              {r.crossBorderFeePct}%{" "}
+              <span className="text-[11px] font-normal text-[#64748B]">
+                ({formatMoney(r.crossBorderGatewayFeesMinor, c)})
+              </span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#64748B]">
+              Int&apos;l volume: {formatMoney(r.crossBorderVolumeMinor, c)}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">Returns, Discounts &amp; CAC</div>
+            <div className="nyx-num mt-1 text-base font-semibold text-[#D97706]">
+              {r.returnRatePct}% return rate
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#64748B]">
+              Ads: {formatMoney(r.marketingBurnMinor, c)} · Disc: {formatMoney(r.discountErosionMinor, c)}
             </div>
           </div>
         </div>

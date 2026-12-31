@@ -65,6 +65,7 @@ export default function ExpensesPage() {
   const [currency, setCurrency] = useState("USD");
   const [amountMajor, setAmountMajor] = useState("49.00");
   const [taxMajor, setTaxMajor] = useState("0.00");
+  const [storeLocationTag, setStoreLocationTag] = useState("");
   const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10));
   const [paymentMethod, setPaymentMethod] = useState("Corporate Card");
   const [description, setDescription] = useState("");
@@ -104,7 +105,13 @@ export default function ExpensesPage() {
           currency,
           expenseDate,
           paymentMethod,
-          description: description.trim() || undefined,
+          description:
+            [
+              storeLocationTag.trim() ? `[Store: ${storeLocationTag.trim()}]` : null,
+              description.trim() || null,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined,
           isRecurring,
           recurringInterval: isRecurring ? "MONTHLY" : undefined,
         }),
@@ -114,6 +121,7 @@ export default function ExpensesPage() {
       toast.success("Expense recorded");
       setOpen(false);
       setVendor("");
+      setStoreLocationTag("");
       setDescription("");
       await queryClient.invalidateQueries({ queryKey: ["expenses"] });
     } catch (err) {
@@ -319,6 +327,30 @@ export default function ExpensesPage() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreate} className="space-y-3.5">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: "Mall Lease (18% GST)", cat: "RENT", curr: "INR", pct: 0.18, recurring: true },
+                { label: "Karigar Job-Work (5% GST)", cat: "OPERATIONS", curr: "INR", pct: 0.05, recurring: false },
+                { label: "Meta / D2C Ads (18% GST)", cat: "MARKETING", curr: "INR", pct: 0.18, recurring: false },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => {
+                    setNewCategory(p.cat);
+                    setCurrency(p.curr);
+                    setIsRecurring(p.recurring);
+                    const amt = Number.parseFloat(amountMajor);
+                    if (Number.isFinite(amt) && amt > 0) {
+                      setTaxMajor(((amt * p.pct) / (1 + p.pct)).toFixed(2));
+                    }
+                  }}
+                  className="rounded-full border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[10px] font-medium text-[#172033] hover:border-[#635BFF]"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="exp-vendor">Vendor / Payee</Label>
@@ -401,13 +433,24 @@ export default function ExpensesPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="exp-desc">Description</Label>
-              <Input
-                id="exp-desc"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="exp-store">Store / Showroom Tag (Optional)</Label>
+                <Input
+                  id="exp-store"
+                  value={storeLocationTag}
+                  onChange={(e) => setStoreLocationTag(e.target.value)}
+                  placeholder="e.g. Kala Ghoda Flagship"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="exp-desc">Description</Label>
+                <Input
+                  id="exp-desc"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
             </div>
 
             <label className="flex items-center gap-2 text-xs text-[#475569]">

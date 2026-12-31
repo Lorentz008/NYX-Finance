@@ -85,6 +85,19 @@ export interface CoutureRunwayReport {
   outputGstMinor: number;
   inputGstCreditMinor: number;
   netGstPayableMinor: number;
+  accumulatedItcRefundableMinor: number;
+  exportZeroRatedRevenueMinor: number;
+  domesticTaxableRevenueMinor: number;
+  crossBorderVolumeMinor: number;
+  crossBorderGatewayFeesMinor: number;
+  crossBorderFeePct: number;
+  marketingBurnMinor: number;
+  discountErosionMinor: number;
+  returnRefundLossMinor: number;
+  returnRatePct: number;
+  storeRentBurnMinor: number;
+  storeRentToRevenuePct: number;
+  storeRentAlert: boolean;
   channelBreakdown: Array<{
     channel: string;
     orderCount: number;
@@ -119,7 +132,7 @@ export async function computeCoutureRunwayReport(params: {
   const baseCurrency = params.currency.trim().toUpperCase() || "INR";
   const since90d = new Date(Date.now() - 90 * 86_400_000);
 
-  const [invoices, allExpenses, fxSnapshot] = await Promise.all([
+  const [invoices, allExpenses, allExtTxs, fxSnapshot] = await Promise.all([
     prisma.invoice.findMany({
       where: {
         organizationId: params.organizationId,
@@ -130,6 +143,7 @@ export async function computeCoutureRunwayReport(params: {
         amountMinor: true,
         amountPaidMinor: true,
         subtotalMinor: true,
+        discountMinor: true,
         taxMinor: true,
         currency: true,
         billingSnapshot: true,
@@ -140,11 +154,28 @@ export async function computeCoutureRunwayReport(params: {
         organizationId: params.organizationId,
       },
       select: {
+        vendor: true,
         category: true,
         amountMinor: true,
         taxMinor: true,
         currency: true,
+        description: true,
         expenseDate: true,
+      },
+    }),
+    prisma.externalTransaction.findMany({
+      where: {
+        organizationId: params.organizationId,
+        status: { in: ["SUCCESSFUL", "REFUNDED", "PARTIALLY_REFUNDED"] },
+      },
+      select: {
+        transactionType: true,
+        status: true,
+        grossAmountMinor: true,
+        feeMinor: true,
+        taxMinor: true,
+        currency: true,
+        provider: true,
       },
     }),
     getFxRatesToBase(baseCurrency),
@@ -161,11 +192,24 @@ export async function computeCoutureRunwayReport(params: {
   let fixedBurn90dBaseMinor = 0;
   const fixedMonthsObserved = new Set<string>();
   let inputGstCreditMinor = 0;
+  let marketingBurnMinor = 0;
+  let storeRentBurnMinor = 0;
+  const storeRentMap = new Map<string, number>();
 
   for (const exp of allExpenses) {
+    const expBase = toBase(exp.amountMinor, exp.currency);
     inputGstCreditMinor += toBase(exp.taxMinor, exp.currency);
+    if (exp.category === "MARKETING") {
+      marketingBurnMinor += expBase;
+    }
+    if (exp.category === "RENT") {
+      storeRentBurnMinor += expBase;
+      const match = exp.description?.match(/\[Store:\s*([^\]]+)\]/i);
+      const storeKey = match?.[1]?.trim() || "Primary Flagship";
+      storeRentMap.set(storeKey, (storeRentMap.get(storeKey) || 0) + expBase);
+    }
     if (exp.expenseDate >= since90d && FIXED_OVERHEAD_CATEGORIES.has(exp.category)) {
-      fixedBurn90dBaseMinor += toBase(exp.amountMinor, exp.currency);
+      fixedBurn90dBaseMinor += expBase;
       fixedMonthsObserved.add(exp.expenseDate.toISOString().slice(0, 7));
     }
   }
@@ -209,6 +253,10 @@ export async function computeCoutureRunwayReport(params: {
   let totalResellerSavingsMinor = 0;
   let totalResellerCommissionPaidMinor = 0;
   let outputGstMinor = 0;
+  let exportZeroRatedRevenueMinor = 0;
+  let domesticTaxableRevenueMinor = 0;
+  let discountErosionMinor = 0;
+  let totalInvoiceBaseMinor = 0;
 
   const channelMap = new Map<
     string,
@@ -238,10 +286,19 @@ export async function computeCoutureRunwayReport(params: {
   for (const inv of invoices) {
     const invTaxBase = toBase(inv.taxMinor, inv.currency);
     const invAmountBase = toBase(inv.amountMinor, inv.currency);
+    const invDiscountBase = toBase(inv.discountMinor, inv.currency);
     const invPaidBase = toBase(inv.amountPaidMinor, inv.currency);
     const invPendingBase = Math.max(0, invAmountBase - invPaidBase);
 
     outputGstMinor += invTaxBase;
+    discountErosionMinor += invDiscountBase;
+    totalInvoiceBaseMinor += invAmountBase;
+
+    if (invTaxBase === 0 || inv.currency.toUpperCase() !== baseCurrency) {
+      exportZeroRatedRevenueMinor += invAmountBase;
+    } else {
+      domesticTaxableRevenueMinor += invAmountBase;
+    }
 
     const snap =
       inv.billingSnapshot &&
@@ -328,12 +385,57 @@ export async function computeCoutureRunwayReport(params: {
     trunkMap.set(tag, tr);
   }
 
+  // Subtract store rent allocation from showroom / trunk-show net margins cleanly
+  for (const [storeName, rentMinor] of storeRentMap.entries()) {
+    const existing = trunkMap.get(storeName);
+    if (existing) {
+      existing.netMarginMinor -= rentMinor;
+    }
+  }
+
+  let totalTxSuccessBaseMinor = 0;
+  let returnRefundLossMinor = 0;
+  let crossBorderVolumeMinor = 0;
+  let crossBorderGatewayFeesMinor = 0;
+
+  for (const tx of allExtTxs) {
+    const grossBase = toBase(tx.grossAmountMinor, tx.currency);
+    const feeBase = toBase(tx.feeMinor, tx.currency);
+    const isRefund = tx.transactionType === "REFUND" || tx.status === "REFUNDED";
+
+    if (isRefund) {
+      returnRefundLossMinor += grossBase;
+    } else {
+      totalTxSuccessBaseMinor += grossBase;
+      if (tx.currency.toUpperCase() !== baseCurrency) {
+        crossBorderVolumeMinor += grossBase;
+        crossBorderGatewayFeesMinor += feeBase;
+      }
+    }
+  }
+
+  const totalRevenueDenominator = Math.max(totalInvoiceBaseMinor, totalTxSuccessBaseMinor);
+  const returnRatePct =
+    totalTxSuccessBaseMinor > 0
+      ? Math.round((returnRefundLossMinor / totalTxSuccessBaseMinor) * 1000) / 10
+      : 0;
+  const crossBorderFeePct =
+    crossBorderVolumeMinor > 0
+      ? Math.round((crossBorderGatewayFeesMinor / crossBorderVolumeMinor) * 1000) / 10
+      : 0;
+  const storeRentToRevenuePct =
+    totalRevenueDenominator > 0 && storeRentBurnMinor > 0
+      ? Math.round((storeRentBurnMinor / totalRevenueDenominator) * 1000) / 10
+      : 0;
+  const storeRentAlert = storeRentToRevenuePct > 15;
+
   const averageCogsPercent =
     totalCogsPreTaxRevenueMinor > 0
       ? Math.round((totalCogsMinor / totalCogsPreTaxRevenueMinor) * 1000) / 10
       : 0;
 
   const netGstPayableMinor = Math.max(0, outputGstMinor - inputGstCreditMinor);
+  const accumulatedItcRefundableMinor = Math.max(0, inputGstCreditMinor - outputGstMinor);
 
   const runwayMonthsConservative =
     monthlyFixedBurnMinor > 0
@@ -369,6 +471,19 @@ export async function computeCoutureRunwayReport(params: {
     outputGstMinor,
     inputGstCreditMinor,
     netGstPayableMinor,
+    accumulatedItcRefundableMinor,
+    exportZeroRatedRevenueMinor,
+    domesticTaxableRevenueMinor,
+    crossBorderVolumeMinor,
+    crossBorderGatewayFeesMinor,
+    crossBorderFeePct,
+    marketingBurnMinor,
+    discountErosionMinor,
+    returnRefundLossMinor,
+    returnRatePct,
+    storeRentBurnMinor,
+    storeRentToRevenuePct,
+    storeRentAlert,
     channelBreakdown: Array.from(channelMap.values()).sort(
       (a, b) => b.bookedMinor - a.bookedMinor
     ),
