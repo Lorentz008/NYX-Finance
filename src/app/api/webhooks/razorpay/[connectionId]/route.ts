@@ -220,12 +220,29 @@ export async function POST(
       matchedLinkId = link?.id ?? null;
     }
 
+    if (!matchedLinkId && pay.order_id) {
+      const ord = await prisma.order.findFirst({
+        where: { organizationId: connection.organizationId, providerOrderId: pay.order_id },
+      });
+      const ordNotes = ord?.notes as { shortCode?: string } | null;
+      if (ordNotes?.shortCode) {
+        const linkByCode = await prisma.paymentLink.findFirst({
+          where: { organizationId: connection.organizationId, shortCode: ordNotes.shortCode },
+        });
+        matchedLinkId = linkByCode?.id ?? null;
+      }
+    }
+
     let matchedQrId: string | null = null;
+    let matchedQrInvoiceId: string | null = null;
+    let matchedQrUsageMode: string | null = null;
     if (qrEntity?.id) {
       const qr = await prisma.qRCode.findFirst({
         where: { organizationId: connection.organizationId, providerQrId: qrEntity.id },
       });
       matchedQrId = qr?.id ?? null;
+      matchedQrInvoiceId = qr?.invoiceId ?? null;
+      matchedQrUsageMode = qr?.usageMode ?? null;
     }
 
     const txStatus =
@@ -237,11 +254,12 @@ export async function POST(
           ? "FAILED"
           : "PENDING";
 
-    await upsertExternalTransaction({
+    const upsertedTx = await upsertExternalTransaction({
       organizationId: connection.organizationId,
       providerConnectionId: connection.id,
       paymentLinkId: matchedLinkId,
       qrCodeId: matchedQrId,
+      invoiceId: matchedQrInvoiceId,
       provider: "razorpay",
       sourceType: "WEBHOOK",
       externalTransactionId: pay.id,
@@ -259,6 +277,103 @@ export async function POST(
       isSimulated: connection.mode === "TEST",
       rawData: parsed as unknown as Record<string, unknown>,
     });
+
+    if (txStatus === "SUCCESSFUL" && (matchedLinkId || matchedQrId)) {
+      const amountMinorPay = pay.amount;
+      const currencyPay = (pay.currency || "INR").toUpperCase();
+      await prisma.$transaction(async (tx) => {
+        if (matchedQrId && matchedQrUsageMode === "SINGLE_USE") {
+          await tx.qRCode.updateMany({
+            where: {
+              id: matchedQrId,
+              organizationId: connection.organizationId,
+              status: "ACTIVE",
+            },
+            data: { status: "PAID" },
+          });
+        }
+
+        let targetInvoiceId = matchedQrInvoiceId;
+        if (matchedLinkId) {
+          const existingOrderPaid = pay.order_id
+            ? await tx.order.findFirst({
+                where: {
+                  organizationId: connection.organizationId,
+                  providerOrderId: pay.order_id,
+                  status: "PAID",
+                },
+              })
+            : null;
+
+          if (!existingOrderPaid) {
+            await tx.$queryRaw`
+              SELECT id FROM "PaymentLink"
+              WHERE id = ${matchedLinkId} AND "organizationId" = ${connection.organizationId}
+              FOR UPDATE
+            `;
+            const link = await tx.paymentLink.findUnique({ where: { id: matchedLinkId } });
+            if (link && link.status !== "CANCELLED" && link.status !== "EXPIRED") {
+              targetInvoiceId = targetInvoiceId || link.invoiceId;
+              const applied = Math.min(
+                amountMinorPay,
+                Math.max(0, link.amountMinor - link.amountPaidMinor)
+              );
+              if (applied > 0) {
+                const nextPaid = link.amountPaidMinor + applied;
+                await tx.paymentLink.update({
+                  where: { id: link.id },
+                  data: {
+                    amountPaidMinor: nextPaid,
+                    status: nextPaid >= link.amountMinor ? "PAID" : "PARTIALLY_PAID",
+                  },
+                });
+              }
+            }
+          }
+        }
+
+        if (targetInvoiceId) {
+          const alreadyAllocated = await tx.invoicePayment.findFirst({
+            where: {
+              organizationId: connection.organizationId,
+              invoiceId: targetInvoiceId,
+              externalTransactionId: upsertedTx.id,
+            },
+          });
+          if (!alreadyAllocated) {
+            const inv = await tx.invoice.findUnique({ where: { id: targetInvoiceId } });
+            if (inv && inv.invoiceStatus !== "CANCELLED") {
+              const appliedInv = Math.min(
+                amountMinorPay,
+                Math.max(0, inv.amountMinor - inv.amountPaidMinor)
+              );
+              if (appliedInv > 0) {
+                const nextInvPaid = inv.amountPaidMinor + appliedInv;
+                const nextInvStatus = nextInvPaid >= inv.amountMinor ? "PAID" : "PARTIALLY_PAID";
+                await tx.invoicePayment.create({
+                  data: {
+                    organizationId: connection.organizationId,
+                    invoiceId: inv.id,
+                    externalTransactionId: upsertedTx.id,
+                    allocatedMinor: appliedInv,
+                    currency: currencyPay,
+                    note: `Razorpay Webhook confirmed (${pay.id})`,
+                  },
+                });
+                await tx.invoice.update({
+                  where: { id: inv.id },
+                  data: {
+                    amountPaidMinor: nextInvPaid,
+                    invoiceStatus: nextInvStatus,
+                    paidAt: nextInvStatus === "PAID" ? new Date() : inv.paidAt,
+                  },
+                });
+              }
+            }
+          }
+        }
+      });
+    }
 
     await prisma.notification.create({
       data: {

@@ -145,12 +145,16 @@ export function createNyxApiClient(options: NyxClientOptions) {
         `/api/v1/payments/unified${query ? `?${query}` : ""}`
       );
     },
+    getReceivingAccounts() {
+      return request<Record<string, unknown>>("/api/v1/receiving-accounts");
+    },
     getQrCodes() {
       return request<Record<string, unknown>>("/api/v1/qr-codes");
     },
     createQrCode(input: {
       title: string;
       description?: string;
+      channel?: "PROVIDER" | "DIRECT_UPI" | "SANDBOX";
       qrType?: string;
       usageMode?: "SINGLE_USE" | "MULTIPLE_USE";
       amountMinor?: number;
@@ -176,6 +180,7 @@ export function createNyxApiClient(options: NyxClientOptions) {
     createPaymentLink(input: {
       title: string;
       description?: string;
+      channel?: "PROVIDER" | "DIRECT_BANK_UPI" | "SANDBOX";
       amountMinor: number;
       currency?: string;
       allowPartial?: boolean;

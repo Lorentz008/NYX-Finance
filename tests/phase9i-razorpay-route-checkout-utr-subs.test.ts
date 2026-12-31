@@ -547,4 +547,102 @@ describe("Phase 9I — Checkout.js, Route Splits, Bank CSV UTR Matching & Subscr
     });
     expect(cancelledSub?.status).toBe("CANCELLED");
   });
+
+  it("atomically settles SINGLE_USE Razorpay QR and linked Invoice via asynchronous qr_code.credited webhook", async () => {
+    const cust = await prisma.customer.create({
+      data: {
+        organizationId: orgId,
+        name: "Kabir QR Payer",
+        email: `kabir-qr-${Date.now()}@college.edu`,
+      },
+    });
+    const inv = await prisma.invoice.create({
+      data: {
+        organizationId: orgId,
+        customerId: cust.id,
+        invoiceNumber: `INV-QRWH-${Date.now()}`,
+        status: "ISSUED",
+        invoiceStatus: "ISSUED",
+        currency: "INR",
+        subtotalMinor: 75000,
+        taxMinor: 0,
+        discountMinor: 0,
+        amountMinor: 75000,
+        amountPaidMinor: 0,
+        isSimulated: false,
+      },
+    });
+    const providerQrId = `qr_rzp9i_${Date.now()}`;
+    const qr = await prisma.qRCode.create({
+      data: {
+        organizationId: orgId,
+        providerConnectionId: connectionId,
+        customerId: cust.id,
+        invoiceId: inv.id,
+        provider: "razorpay",
+        providerQrId,
+        mode: "TEST",
+        qrType: "INVOICE_LINKED",
+        usageMode: "SINGLE_USE",
+        title: "Hostel Deposit QR",
+        amountMinor: 75000,
+        currency: "INR",
+        status: "ACTIVE",
+        isSimulated: true,
+      },
+    });
+
+    const whBody = JSON.stringify({
+      event: "qr_code.credited",
+      payload: {
+        qr_code: {
+          entity: {
+            id: providerQrId,
+            status: "closed",
+          },
+        },
+        payment: {
+          entity: {
+            id: `pay_qr_wh_${Date.now()}`,
+            amount: 75000,
+            fee: 1770,
+            tax: 270,
+            currency: "INR",
+            status: "captured",
+            method: "upi",
+            email: cust.email,
+            created_at: Math.floor(Date.now() / 1000),
+          },
+        },
+      },
+    });
+    const sig = crypto
+      .createHmac("sha256", testWebhookSecret)
+      .update(whBody, "utf8")
+      .digest("hex");
+
+    const req = new NextRequest(
+      `http://localhost/api/webhooks/razorpay/${connectionId}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-razorpay-signature": sig,
+          "x-razorpay-event-id": `evt_qr_cred_${Date.now()}`,
+        },
+        body: whBody,
+      }
+    );
+    const res = await razorpayTenantWebhook(req, {
+      params: Promise.resolve({ connectionId }),
+    });
+    expect(res.status).toBe(200);
+
+    const updatedQr = await prisma.qRCode.findUnique({ where: { id: qr.id } });
+    expect(updatedQr?.status).toBe("PAID");
+
+    const updatedInv = await prisma.invoice.findUnique({ where: { id: inv.id } });
+    expect(updatedInv?.invoiceStatus).toBe("PAID");
+    expect(updatedInv?.amountPaidMinor).toBe(75000);
+  });
 });

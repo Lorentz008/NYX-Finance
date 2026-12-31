@@ -21,8 +21,9 @@ interface ConnectionItem {
   displayName: string;
   mode: string;
   capabilities?: {
-    qrCodes?: boolean;
-    paymentLinks?: boolean;
+    supportsDynamicQr?: boolean;
+    supportsStaticQr?: boolean;
+    supportsPaymentLinks?: boolean;
   };
 }
 
@@ -72,6 +73,13 @@ export default function MobileCollectScreen() {
     enabled: Boolean(activeOrgId),
   });
 
+  const { data: receivingData } = useQuery({
+    queryKey: ["mobile-receiving", activeOrgId],
+    queryFn: () =>
+      client.getReceivingAccounts() as Promise<{ upiReady?: boolean; bankReady?: boolean; profile?: { upiVpa?: string | null } }>,
+    enabled: Boolean(activeOrgId),
+  });
+
   const {
     data: linksData,
     isRefetching: linksRefetching,
@@ -96,8 +104,15 @@ export default function MobileCollectScreen() {
   const apiBase =
     process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:3000";
 
+  const directReady =
+    mode === "QR"
+      ? Boolean(receivingData?.upiReady && currency.toUpperCase() === "INR")
+      : Boolean(receivingData?.upiReady || receivingData?.bankReady);
+
   const connections = (integrationsData?.connections ?? []).filter((c) =>
-    mode === "QR" ? c.capabilities?.qrCodes !== false : c.capabilities?.paymentLinks !== false
+    mode === "QR"
+      ? Boolean(c.capabilities?.supportsDynamicQr || c.capabilities?.supportsStaticQr)
+      : c.capabilities?.supportsPaymentLinks !== false
   );
 
   async function handleCreate() {
@@ -121,12 +136,14 @@ export default function MobileCollectScreen() {
 
     setSubmitting(true);
     try {
+      const useDirect = connectionId === "__DIRECT__";
       if (mode === "LINK") {
         await client.createPaymentLink({
           title: title.trim(),
+          channel: useDirect ? "DIRECT_BANK_UPI" : connectionId ? "PROVIDER" : "SANDBOX",
           amountMinor: amountMinor!,
           currency,
-          providerConnectionId: connectionId || undefined,
+          providerConnectionId: useDirect ? undefined : connectionId || undefined,
           customerEmail: customerEmail.trim() || undefined,
         });
         await refetchLinks();
@@ -134,10 +151,11 @@ export default function MobileCollectScreen() {
       } else {
         await client.createQrCode({
           title: title.trim(),
+          channel: useDirect ? "DIRECT_UPI" : connectionId ? "PROVIDER" : "SANDBOX",
           qrType: amountMinor ? "FIXED_AMOUNT" : "DYNAMIC",
           amountMinor,
           currency,
-          providerConnectionId: connectionId || undefined,
+          providerConnectionId: useDirect ? undefined : connectionId || undefined,
         });
         await refetchQrs();
         Alert.alert("QR Code Created", "Ready to display or share with your customer.");
@@ -246,9 +264,9 @@ export default function MobileCollectScreen() {
           </>
         )}
 
-        {connections.length > 0 && (
+        {(connections.length > 0 || directReady) && (
           <>
-            <Text style={styles.label}>Provider Connection</Text>
+            <Text style={styles.label}>Collection Channel / Provider</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 4 }}>
               <Pressable
                 style={[styles.chip, !connectionId && styles.chipActive]}
@@ -258,6 +276,16 @@ export default function MobileCollectScreen() {
                   Sandbox / Default
                 </Text>
               </Pressable>
+              {directReady && (
+                <Pressable
+                  style={[styles.chip, connectionId === "__DIRECT__" && styles.chipActive]}
+                  onPress={() => setConnectionId("__DIRECT__")}
+                >
+                  <Text style={[styles.chipText, connectionId === "__DIRECT__" && styles.chipTextActive]}>
+                    {mode === "QR" ? "Direct UPI QR (0% Fee)" : "Direct Bank / UPI (0% Fee)"}
+                  </Text>
+                </Pressable>
+              )}
               {connections.map((c) => {
                 const active = connectionId === c.id;
                 return (

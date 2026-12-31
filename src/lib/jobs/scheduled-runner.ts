@@ -7,6 +7,7 @@ import { buildAdapterFromConnection } from "@/lib/integrations/registry";
 import { syncProviderConnectionIncremental } from "@/lib/integrations/sync-runner";
 import type { ProviderCollectionAdapter } from "@/lib/integrations/base/types";
 import { runOrganizationReconciliation } from "@/lib/reconciliation/engine";
+import { autoMatchBankCsvUtrs } from "@/lib/reconciliation/utr-matcher";
 
 export interface ScheduledCronSummary {
   webhookRetries: {
@@ -174,6 +175,7 @@ export async function runScheduledJobs(options?: {
   // 3. Auto-reconcile organizations that ingested new records
   for (const orgId of orgsNeedingReconciliation) {
     try {
+      await autoMatchBankCsvUtrs({ organizationId: orgId, triggeredById: null }).catch(() => null);
       const run = await runOrganizationReconciliation(orgId, null);
       summary.reconciliationRuns.organizationsProcessed += 1;
 
