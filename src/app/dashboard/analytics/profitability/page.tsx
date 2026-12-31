@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FinOpsAnalyticsShell } from "@/components/dashboard/finops-analytics-shell";
+import { CoutureUnitEconomicsCard } from "@/components/dashboard/couture-unit-economics-card";
 import { formatCompactMoney, formatMoney } from "@/lib/money";
 
 export default function ProfitabilityAnalyticsPage() {
@@ -139,6 +140,8 @@ export default function ProfitabilityAnalyticsPage() {
                 </CardContent>
               </Card>
             </div>
+
+            <CoutureUnitEconomicsCard />
           </div>
         );
       }}

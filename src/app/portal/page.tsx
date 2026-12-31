@@ -40,6 +40,7 @@ interface PortalLedgerData {
     amountPaidMinor: number;
     pendingMinor: number;
     discountMinor: number;
+    storeCreditMinor?: number;
     invoiceStatus: string;
     issueDate: string;
     dueAt: string | null;
@@ -318,6 +319,14 @@ function PortalContent() {
                           {" "}· Due:{" "}
                           <span className="nyx-num font-semibold text-[#D97706]">
                             {formatMoney(inv.pendingMinor, inv.currency)}
+                          </span>
+                        </>
+                      )}
+                      {(inv.storeCreditMinor ?? 0) > 0 && (
+                        <>
+                          {" "}· Store Credit:{" "}
+                          <span className="nyx-num font-semibold text-[#635BFF]">
+                            {formatMoney(inv.storeCreditMinor!, inv.currency)}
                           </span>
                         </>
                       )}

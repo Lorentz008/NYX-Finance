@@ -110,6 +110,12 @@ export async function GET(req: NextRequest) {
       },
       invoices: invoices.map((inv) => {
         const link = inv.paymentLinkId ? linkMap.get(inv.paymentLinkId) : null;
+        const snap =
+          inv.billingSnapshot &&
+          typeof inv.billingSnapshot === "object" &&
+          !Array.isArray(inv.billingSnapshot)
+            ? (inv.billingSnapshot as Record<string, unknown>)
+            : {};
         return {
           id: inv.id,
           invoiceNumber: inv.invoiceNumber,
@@ -120,6 +126,8 @@ export async function GET(req: NextRequest) {
           amountMinor: inv.amountMinor,
           amountPaidMinor: inv.amountPaidMinor,
           pendingMinor: Math.max(0, inv.amountMinor - inv.amountPaidMinor),
+          storeCreditMinor:
+            typeof snap.storeCreditMinor === "number" ? snap.storeCreditMinor : 0,
           invoiceStatus: inv.invoiceStatus,
           issueDate: inv.issueDate.toISOString(),
           dueAt: inv.dueAt ? inv.dueAt.toISOString() : null,

@@ -56,6 +56,13 @@ interface BridalOrderRow {
   amountMinor: number;
   amountPaidMinor: number;
   pendingMinor: number;
+  cogsMinor?: number;
+  cogsPercent?: number;
+  exceedsCogsCeiling?: boolean;
+  salesChannel?: string;
+  resellerSavingsMinor?: number;
+  trunkShowTag?: string | null;
+  storeCreditMinor?: number;
   invoiceStatus: string;
   payShortCode: string | null;
   payUrl: string | null;
@@ -92,8 +99,11 @@ export default function BridalOrdersPage() {
   const [currency, setCurrency] = useState("INR");
   const [totalMajor, setTotalMajor] = useState("250000");
   const [advancePercent, setAdvancePercent] = useState("50");
-  const [taxRateBps, setTaxRateBps] = useState("1200");
+  const [taxRateBps, setTaxRateBps] = useState("1800");
   const [channelSelection, setChannelSelection] = useState("__DIRECT_BANK_UPI__");
+  const [cogsMajor, setCogsMajor] = useState("");
+  const [salesChannel, setSalesChannel] = useState("WHATSAPP_CONCIERGE");
+  const [trunkShowTag, setTrunkShowTag] = useState("");
   const [deliveryDate, setDeliveryDate] = useState("");
   const [sendWhatsAppNow, setSendWhatsAppNow] = useState(true);
 
@@ -158,6 +168,9 @@ export default function BridalOrdersPage() {
           measurementsNote: measurementsNote || undefined,
           currency,
           totalAmountMinor,
+          cogsMinor: cogsMajor.trim() ? parseMajorToMinor(cogsMajor, currency) : undefined,
+          salesChannel,
+          trunkShowTag: trunkShowTag.trim() || undefined,
           advancePercent: Number.parseInt(advancePercent, 10) || 50,
           taxRateBps: Number.parseInt(taxRateBps, 10) || 0,
           channel: isDirect ? "DIRECT_BANK_UPI" : isSandbox ? "SANDBOX" : "PROVIDER",
@@ -180,6 +193,8 @@ export default function BridalOrdersPage() {
       setClientPhone("");
       setGarmentTitle("");
       setSkuReference("");
+      setCogsMajor("");
+      setTrunkShowTag("");
       setMeasurementsNote("");
       await queryClient.invalidateQueries({ queryKey: ["bridal-orders"] });
     } catch (err) {
@@ -205,6 +220,25 @@ export default function BridalOrdersPage() {
       await queryClient.invalidateQueries({ queryKey: ["bridal-orders"] });
     } catch {
       toast.error("Could not update production stage");
+    }
+  }
+
+  async function handleConvertStoreCredit(invoiceId: string) {
+    try {
+      const res = await fetch("/api/v1/bridal-orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceId,
+          action: "convert_to_store_credit",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not convert to store credit");
+      toast.success("Converted paid balance to non-refundable couture store credit");
+      await queryClient.invalidateQueries({ queryKey: ["bridal-orders"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not convert to store credit");
     }
   }
 
@@ -291,6 +325,7 @@ export default function BridalOrdersPage() {
                   <th className="px-4 py-2.5">Client &amp; Garment</th>
                   <th className="px-4 py-2.5">Atelier Stage</th>
                   <th className="px-4 py-2.5">Booked / Paid</th>
+                  <th className="px-4 py-2.5">COGS &amp; Savings</th>
                   <th className="px-4 py-2.5">Rail</th>
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5 text-right">Concierge Actions</th>
@@ -329,6 +364,31 @@ export default function BridalOrdersPage() {
                       <div className="text-[11px] text-[#16A36A]">
                         Paid: {formatMoney(o.amountPaidMinor, o.currency)}
                       </div>
+                      {(o.storeCreditMinor ?? 0) > 0 && (
+                        <div className="text-[10px] font-medium text-[#635BFF]">
+                          Store Credit: {formatMoney(o.storeCreditMinor!, o.currency)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-[11px]">
+                      {(o.cogsMinor ?? 0) > 0 ? (
+                        <span
+                          className={`inline-block rounded px-1.5 py-0.5 font-semibold ${
+                            o.exceedsCogsCeiling
+                              ? "bg-[#FEF2F2] text-[#DC4545]"
+                              : "bg-[#ECFDF5] text-[#16A36A]"
+                          }`}
+                        >
+                          COGS {o.cogsPercent}%
+                        </span>
+                      ) : (
+                        <span className="text-[#94A3B8]">COGS —</span>
+                      )}
+                      {(o.resellerSavingsMinor ?? 0) > 0 && (
+                        <div className="mt-0.5 text-[10px] text-[#16A36A]">
+                          Saved {formatMoney(o.resellerSavingsMinor!, o.currency)}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px] text-[#475569]">
                       {o.provider.toUpperCase()}
@@ -363,6 +423,15 @@ export default function BridalOrdersPage() {
                               </a>
                             </Button>
                           </>
+                        )}
+                        {o.amountPaidMinor > 0 && (o.storeCreditMinor ?? 0) === 0 && o.invoiceStatus !== "CANCELLED" && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void handleConvertStoreCredit(o.id)}
+                          >
+                            Store Credit
+                          </Button>
                         )}
                       </div>
                     </td>
@@ -474,11 +543,40 @@ export default function BridalOrdersPage() {
               <div className="space-y-1">
                 <Label>Tax / GST Slab</Label>
                 <Select value={taxRateBps} onChange={(e) => setTaxRateBps(e.target.value)}>
-                  <option value="1200">12% India Luxury Apparel GST</option>
+                  <option value="1800">18% Luxury Apparel GST (&gt; ₹2,500)</option>
+                  <option value="1200">12% Apparel GST</option>
                   <option value="500">5% Apparel GST</option>
-                  <option value="1800">18% Accessories / Services</option>
                   <option value="0">0% International Export (LUT)</option>
                 </Select>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label>Karigar + Material COGS</Label>
+                <Input
+                  value={cogsMajor}
+                  onChange={(e) => setCogsMajor(e.target.value)}
+                  placeholder="Optional (target <30%)"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Sales Channel</Label>
+                <Select value={salesChannel} onChange={(e) => setSalesChannel(e.target.value)}>
+                  <option value="WHATSAPP_CONCIERGE">WhatsApp Concierge (0% Cut)</option>
+                  <option value="DIRECT_STUDIO">Flagship Studio (0% Cut)</option>
+                  <option value="TRUNK_SHOW">Trunk Show / Pop-Up</option>
+                  <option value="SHOPIFY_D2C">Shopify Online</option>
+                  <option value="MULTI_DESIGNER_RESELLER">Reseller (~35% Cut)</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>Trunk Show / Event Tag</Label>
+                <Input
+                  value={trunkShowTag}
+                  onChange={(e) => setTrunkShowTag(e.target.value)}
+                  placeholder="e.g. London Pop-Up"
+                />
               </div>
             </div>
 

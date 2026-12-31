@@ -11,6 +11,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { extractWhitelabelConfigFromAddress } from "@/lib/branding/whitelabel";
 import { extractWhatsAppConfigFromAddress, sendWhatsAppCloudMessage } from "@/lib/notifications/whatsapp";
 import { sendTransactionalEmail } from "@/lib/email";
+import { computeCoutureUnitEconomics } from "@/lib/finance/couture-runway";
 
 const PRODUCTION_STAGES = [
   "CONSULTATION",
@@ -19,6 +20,15 @@ const PRODUCTION_STAGES = [
   "TRIAL_FITTING",
   "READY_TO_DISPATCH",
   "DELIVERED",
+  "STORE_CREDIT_ISSUED",
+] as const;
+
+const SALES_CHANNELS = [
+  "DIRECT_STUDIO",
+  "WHATSAPP_CONCIERGE",
+  "TRUNK_SHOW",
+  "SHOPIFY_D2C",
+  "MULTI_DESIGNER_RESELLER",
 ] as const;
 
 type ProductionStage = (typeof PRODUCTION_STAGES)[number];
@@ -33,6 +43,11 @@ interface CoutureSnapshot {
   measurementsNote?: string | null;
   advancePercent?: number;
   deliveryDate?: string | null;
+  cogsMinor?: number | null;
+  salesChannel?: string | null;
+  resellerCommissionBps?: number | null;
+  trunkShowTag?: string | null;
+  storeCreditMinor?: number | null;
 }
 
 const createBridalOrderSchema = z.object({
@@ -46,8 +61,12 @@ const createBridalOrderSchema = z.object({
   measurementsNote: z.string().trim().max(500).optional(),
   currency: z.enum(["INR", "USD", "GBP", "EUR", "AED", "SGD"]).default("INR"),
   totalAmountMinor: z.number().int().positive().max(1_000_000_000),
+  cogsMinor: z.number().int().nonnegative().max(1_000_000_000).optional(),
+  salesChannel: z.enum(SALES_CHANNELS).optional().default("WHATSAPP_CONCIERGE"),
+  resellerCommissionBps: z.number().int().min(0).max(6000).optional(),
+  trunkShowTag: z.string().trim().max(80).optional(),
   advancePercent: z.number().int().min(10).max(100).default(50),
-  taxRateBps: z.number().int().min(0).max(2800).default(1200),
+  taxRateBps: z.number().int().min(0).max(2800).default(1800),
   channel: z.enum(["DIRECT_BANK_UPI", "PROVIDER", "SANDBOX"]).default("DIRECT_BANK_UPI"),
   providerConnectionId: z.string().optional(),
   deliveryDate: z.string().optional(),
@@ -56,9 +75,12 @@ const createBridalOrderSchema = z.object({
 
 const patchBridalOrderSchema = z.object({
   invoiceId: z.string().min(1),
+  action: z.enum(["update_stage", "convert_to_store_credit"]).optional().default("update_stage"),
   productionStage: z.enum(PRODUCTION_STAGES).optional(),
   measurementsNote: z.string().trim().max(500).optional(),
   stylistName: z.string().trim().max(80).optional(),
+  cogsMinor: z.number().int().nonnegative().max(1_000_000_000).optional(),
+  storeCreditMinor: z.number().int().positive().max(1_000_000_000).optional(),
   notifyClient: z.boolean().optional().default(false),
 });
 
@@ -128,6 +150,13 @@ export async function GET(req: NextRequest) {
         const advanceTargetMinor = Math.round(
           (inv.amountMinor * (snap.advancePercent ?? 50)) / 100
         );
+        const econ = computeCoutureUnitEconomics({
+          totalMinor: inv.amountMinor,
+          taxMinor: inv.taxMinor,
+          cogsMinor: snap.cogsMinor ?? 0,
+          salesChannel: snap.salesChannel ?? "WHATSAPP_CONCIERGE",
+          resellerCommissionBps: snap.resellerCommissionBps ?? null,
+        });
 
         return {
           id: inv.id,
@@ -148,6 +177,14 @@ export async function GET(req: NextRequest) {
           amountMinor: inv.amountMinor,
           amountPaidMinor: inv.amountPaidMinor,
           pendingMinor,
+          cogsMinor: econ.cogsMinor,
+          cogsPercent: econ.cogsPercent,
+          exceedsCogsCeiling: econ.exceedsCogsCeiling,
+          salesChannel: snap.salesChannel || "WHATSAPP_CONCIERGE",
+          resellerCommissionMinor: econ.resellerCommissionMinor,
+          resellerSavingsMinor: econ.resellerSavingsMinor,
+          trunkShowTag: snap.trunkShowTag || null,
+          storeCreditMinor: snap.storeCreditMinor ?? 0,
           invoiceStatus: inv.invoiceStatus,
           payShortCode: link?.shortCode || null,
           payUrl,
@@ -297,6 +334,14 @@ export async function POST(req: NextRequest) {
             measurementsNote: parsed.measurementsNote || null,
             advancePercent: parsed.advancePercent,
             deliveryDate: parsed.deliveryDate || null,
+            cogsMinor: parsed.cogsMinor ?? 0,
+            salesChannel: parsed.salesChannel,
+            resellerCommissionBps:
+              parsed.salesChannel === "MULTI_DESIGNER_RESELLER"
+                ? parsed.resellerCommissionBps ?? 3500
+                : 0,
+            trunkShowTag: parsed.trunkShowTag || null,
+            storeCreditMinor: 0,
             rollNumber: parsed.skuReference || invoiceNumber,
             program: parsed.studioLocation || "Couture Atelier",
             batch: parsed.stylistName || "Bespoke Order",
@@ -424,9 +469,56 @@ export async function PATCH(req: NextRequest) {
         ? { ...(invoice.billingSnapshot as Record<string, unknown>) }
         : {};
 
+    if (parsed.action === "convert_to_store_credit") {
+      const creditMinor = parsed.storeCreditMinor ?? invoice.amountPaidMinor;
+      if (creditMinor <= 0) {
+        throw new HttpError(
+          400,
+          "NO_PAID_BALANCE_FOR_CREDIT",
+          "Cannot issue store credit when paid balance is zero."
+        );
+      }
+      snap.storeCreditMinor = creditMinor;
+      snap.productionStage = "STORE_CREDIT_ISSUED";
+      await prisma.$transaction(async (tx) => {
+        await tx.invoice.update({
+          where: { id: invoice.id },
+          data: {
+            invoiceStatus: "CANCELLED",
+            billingSnapshot: snap as Prisma.InputJsonValue,
+          },
+        });
+        if (invoice.paymentLinkId) {
+          await tx.paymentLink.update({
+            where: { id: invoice.paymentLinkId },
+            data: { status: "CANCELLED" },
+          });
+        }
+      });
+
+      await recordAuditLog({
+        organizationId: ctx.organization.id,
+        actorId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "bridal_order.store_credit_issued",
+        resourceType: "Invoice",
+        resourceId: invoice.id,
+        metadata: { creditMinor, currency: invoice.currency },
+        ipAddress: getClientIp(req),
+      });
+
+      return NextResponse.json({
+        updated: true,
+        invoiceId: invoice.id,
+        storeCreditMinor: creditMinor,
+        snapshot: snap,
+      });
+    }
+
     if (parsed.productionStage) snap.productionStage = parsed.productionStage;
     if (parsed.measurementsNote !== undefined) snap.measurementsNote = parsed.measurementsNote;
     if (parsed.stylistName !== undefined) snap.stylistName = parsed.stylistName;
+    if (parsed.cogsMinor !== undefined) snap.cogsMinor = parsed.cogsMinor;
 
     const updated = await prisma.invoice.update({
       where: { id: invoice.id },
