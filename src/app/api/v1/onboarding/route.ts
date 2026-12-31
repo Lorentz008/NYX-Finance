@@ -68,6 +68,7 @@ export async function PUT(req: NextRequest) {
             ? { collectionAutomation: existingAddr.collectionAutomation }
             : {}),
           ...(existingAddr.bankFeedConfig ? { bankFeedConfig: existingAddr.bankFeedConfig } : {}),
+          ...(existingAddr.shopifyConfig ? { shopifyConfig: existingAddr.shopifyConfig } : {}),
           ...parsed.address,
         }
       : ctx.organization.address ?? undefined;

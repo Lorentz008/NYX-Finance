@@ -25,40 +25,40 @@ import { Card, CardContent } from "@/components/ui/card";
 
 const ECOSYSTEM = [
   {
-    href: "/products/payment-gateway",
+    href: "/dashboard/bridal-orders",
     icon: CreditCard,
-    title: "Payment Gateway",
-    desc: "Accept UPI, credit & debit cards, net banking, wallets, and international payments with idempotent order flows.",
+    title: "Bridal & Bespoke Milestones",
+    desc: "Collect 50% booking advances, 30% fitting installments, and 20% dispatch balances over WhatsApp with automated tracking.",
   },
   {
     href: "/products/payment-links",
     icon: Link2,
-    title: "Payment Links",
-    desc: "Generate hosted checkout URLs with expiry rules, partial payments, and conversion tracking.",
+    title: "Whitelabel WhatsApp Checkout",
+    desc: "Share branded pay.yourbrand.com links accepting zero-fee NEFT/UPI transfers plus NRI global cards via Stripe & PayPal.",
   },
   {
-    href: "/products/subscriptions",
-    icon: Repeat,
-    title: "Subscriptions",
-    desc: "Manage recurring plans, trial periods, billing timelines, and lifecycle state transitions.",
-  },
-  {
-    href: "/products/payouts",
-    icon: Send,
-    title: "Payouts & Settlements",
-    desc: "Disburse funds to verified beneficiaries and reconcile settlements with transparent fee breakdowns.",
-  },
-  {
-    href: "/products/marketplace",
+    href: "/dashboard/integrations",
     icon: Layers,
-    title: "Multi-Tenant Workspaces",
-    desc: "Isolate business units with 5-tier RBAC, audit trails, and instant workspace switching.",
+    title: "Shopify D2C + Studio Unification",
+    desc: "Auto-sync online Shopify orders & refunds alongside flagship showroom transfers and marketplace settlements.",
+  },
+  {
+    href: "/dashboard/reconciliation",
+    icon: Send,
+    title: "Bank UTR & Tally / GST Exports",
+    desc: "Match customer NEFT/RTGS/UPI UTR numbers against bank feeds and export Tally Prime, Zoho Books, and GSTR-1 ledgers.",
+  },
+  {
+    href: "/portal",
+    icon: Repeat,
+    title: "VIP Client Receipt Portal",
+    desc: "Brides and international buyers view order milestones, download branded GST receipts, and settle dues online.",
   },
   {
     href: "/developers",
     icon: Terminal,
-    title: "Developer Infrastructure",
-    desc: "Scoped API keys, HMAC-SHA256 webhooks, idempotency protection, and request telemetry.",
+    title: "Non-Custodial Multi-Tenant Security",
+    desc: "Your money stays 100% in your own bank, Razorpay, Stripe, and PayPal accounts with AES-256 encryption & 2FA.",
   },
 ];
 
@@ -92,25 +92,25 @@ export default function LandingPage() {
           <div className="mx-auto max-w-3xl text-center">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-1 text-xs font-medium text-[#475569]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#16A36A]" />
-              Payments. Simplified. · Financial OS for Modern Businesses
+              0% Commission FinOps · Built for Luxury Fashion, Couture Studios &amp; D2C Brands
             </div>
 
             <h1 className="mt-5 text-4xl font-semibold tracking-tight text-[#172033] sm:text-5xl lg:text-6xl">
-              One platform. Every payment.
+              Couture Payments &amp; Financial Ops. Unified.
             </h1>
 
             <p className="mt-4 text-base leading-relaxed text-[#64748B] sm:text-lg">
-              Accept payments, automate financial operations, and grow your business with NYX.
+              Collect 50% bridal advances on WhatsApp, save 2.5% gateway fees via NEFT/UPI UTR matching, accept global NRI cards (Stripe &amp; PayPal), and reconcile Shopify + Studio orders directly into Tally &amp; GST.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               <Button asChild size="lg">
                 <Link href="/signup">
-                  Start building <ArrowRight className="h-4 w-4" />
+                  Launch Your Atelier <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
               <Button asChild variant="secondary" size="lg">
-                <Link href="/products">Explore products</Link>
+                <Link href="/pricing">See Flat Pricing (0% Cut)</Link>
               </Button>
               <Button asChild variant="outline" size="lg">
                 <Link href="/login">Launch Demo Dashboard</Link>
@@ -126,21 +126,21 @@ export default function LandingPage() {
                 <span className="h-2.5 w-2.5 rounded-full bg-[#E5E7EB]" />
                 <span className="h-2.5 w-2.5 rounded-full bg-[#E5E7EB]" />
                 <span className="ml-2 font-mono text-[11px] text-[#64748B]">
-                  nyx / dashboard / overview · TEST MODE
+                  nyx / dashboard / bridal-orders · STUDIO &amp; D2C CONSOLE
                 </span>
               </div>
-              <span className="rounded border border-[#D97706]/30 bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-semibold text-[#B45309]">
-                SANDBOX PREVIEW
+              <span className="rounded border border-[#16A36A]/30 bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#16A36A]">
+                0% NYX COMMISSION
               </span>
             </div>
 
             <div className="p-4 sm:p-5 space-y-4">
               <div className="grid divide-y divide-[#E5E7EB] overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] sm:grid-cols-4 sm:divide-y-0 sm:divide-x">
                 {[
-                  { label: "Total Payment Volume", value: "₹28,49,800", note: "Demo Ledger" },
-                  { label: "Payment Success Rate", value: "93.8%", note: "Captured attempts" },
-                  { label: "Pending Settlements", value: "₹4,12,450", note: "Unsettled batch" },
-                  { label: "Active Subscriptions", value: "142", note: "Simulated mandates" },
+                  { label: "Bespoke Booked (30d)", value: "₹48,50,000", note: "INR · USD · GBP" },
+                  { label: "Gateway MDR Saved", value: "₹1,12,400", note: "Zero-fee NEFT & UPI UTR" },
+                  { label: "NRI Global Receipts", value: "$18,900", note: "Stripe & PayPal Synced" },
+                  { label: "Pending Fitting Balances", value: "₹9,40,000", note: "WhatsApp Auto-Remind" },
                 ].map((stat) => (
                   <div key={stat.label} className="p-4">
                     <div className="text-[11px] text-[#64748B]">{stat.label}</div>
@@ -201,23 +201,28 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* 2. Trusted-By Placeholder Section */}
+      {/* 2. Luxury Fashion Workflow Highlights */}
       <section className="border-b border-[#E5E7EB] bg-[#F7F8FA] py-10">
         <div className="mx-auto max-w-7xl px-4 text-center sm:px-6 lg:px-8">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#64748B]">
-            Trusted-by Showcase (Placeholder Customer Logo Slots)
+            Engineered For Every Fashion &amp; Couture Finance Rail
           </p>
           <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {["LOGO SLOT 01", "LOGO SLOT 02", "LOGO SLOT 03", "LOGO SLOT 04", "LOGO SLOT 05", "LOGO SLOT 06"].map(
-              (slot) => (
-                <div
-                  key={slot}
-                  className="flex h-11 items-center justify-center rounded-lg border border-dashed border-[#D1D5DB] bg-[#FFFFFF] font-mono text-[11px] text-[#94A3B8]"
-                >
-                  {slot}
-                </div>
-              )
-            )}
+            {[
+              "WHATSAPP CONCIERGE",
+              "SHOPIFY SYNC",
+              "ZERO-FEE NEFT / UTR",
+              "NRI STRIPE & PAYPAL",
+              "RAZORPAY INDIA",
+              "TALLY & GSTR-1",
+            ].map((rail) => (
+              <div
+                key={rail}
+                className="flex h-11 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] font-mono text-[11px] font-semibold text-[#172033]"
+              >
+                {rail}
+              </div>
+            ))}
           </div>
         </div>
       </section>

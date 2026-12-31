@@ -161,11 +161,29 @@ export default function BusinessOnboardingPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-[#172033]">Business Onboarding</h1>
-        <p className="mt-1 text-xs text-[#64748B]">
-          Configure your global business profile, base reporting currency, timezone, and preferred payment providers.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-[#172033]">Business Onboarding</h1>
+          <p className="mt-1 text-xs text-[#64748B]">
+            Configure your global business profile, base reporting currency, timezone, and preferred payment providers.
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            setIndustry("Luxury Fashion & Couture Studio");
+            setCountry("IN");
+            setCurrency("INR");
+            setTimezone("Asia/Kolkata");
+            setTaxIdLabel("GSTIN");
+            setPreferredProviders(["razorpay", "stripe", "paypal", "csv"]);
+            toast.success("Applied Luxury Fashion & Couture preset");
+          }}
+        >
+          Apply Luxury Fashion Preset
+        </Button>
       </div>
 
       {/* Step Indicator */}

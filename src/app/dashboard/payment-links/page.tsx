@@ -343,6 +343,25 @@ export default function PaymentLinksPage() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreate} className="space-y-4">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: "50% Bridal Advance", title: "Bridal Couture — 50% Booking Advance", partial: true },
+                { label: "30% Trial Installment", title: "Atelier Fitting — 30% Milestone", partial: true },
+                { label: "100% Ready-to-Ship", title: "Pret Collection — Full Payment", partial: false },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setTitle(preset.title);
+                    setAllowPartial(preset.partial);
+                  }}
+                  className="rounded-full border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[11px] font-medium text-[#172033] hover:border-[#635BFF]"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor="lnkProv">Payment Provider</Label>
               <select

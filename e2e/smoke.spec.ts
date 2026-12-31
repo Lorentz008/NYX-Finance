@@ -73,6 +73,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
       "/dashboard/payment-links",
       "/dashboard/checkout",
       "/dashboard/invoices",
+      "/dashboard/bridal-orders",
       "/dashboard/campus-fees",
       "/dashboard/payments",
       "/dashboard/transactions",
@@ -114,6 +115,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
 
     await page.goto("/dashboard/integrations");
     await expect(page.getByText(/Direct Receiving Bank & Real UPI Setup/i)).toBeVisible();
+    await expect(page.getByText(/Shopify D2C Storefront Sync/i)).toBeVisible();
     await expect(page.getByText(/Official WhatsApp Business Cloud API/i)).toBeVisible();
     await expect(page.getByText(/Live Bank Feed \/ Account Aggregator Webhook/i)).toBeVisible();
     await expect(page.getByText(/Razorpay Route Marketplace Splits/i)).toBeVisible();
@@ -122,6 +124,10 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await expect(page.getByText(/Auto-Mapped Provider & Bank Presets/i)).toBeVisible();
     await page.getByRole("button", { name: /PayPal Activity Export/i }).click();
     await expect(page.getByRole("button", { name: /Sample Header CSV/i })).toBeVisible();
+
+    await page.goto("/dashboard/bridal-orders");
+    await expect(page.getByText(/Bridal & Bespoke Couture Orders/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /New Couture Order/i })).toBeVisible();
 
     await page.goto("/dashboard/campus-fees");
     await expect(page.getByText(/Campus & Batch Fee Collection/i)).toBeVisible();

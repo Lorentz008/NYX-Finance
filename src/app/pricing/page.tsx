@@ -71,7 +71,16 @@ export default function PricingPage() {
           ))}
         </div>
 
-        <div className="mt-10 rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] p-6">
+        <div className="mt-10 rounded-xl border border-[#635BFF]/30 bg-[#EEF2FF]/60 p-6">
+          <h2 className="text-sm font-semibold text-[#172033]">
+            Why Fashion &amp; Couture Studios Switch to Flat Monthly Pricing
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-[#475569]">
+            On a single ₹3,00,000 custom bridal lehenga, traditional card gateways charge ₹6,000–₹7,500 (2%–2.5% MDR). Collecting high-ticket advances and trial milestones via NYX Direct Bank NEFT/UPI + automated UTR matching saves ₹60,000–₹1,50,000+ every month — while unifying NRI Stripe/PayPal and Shopify orders into Tally &amp; GST.
+          </p>
+        </div>
+
+        <div className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] p-6">
           <h2 className="text-sm font-semibold text-[#172033]">
             Need custom volume limits or multiple subsidiaries?
           </h2>
