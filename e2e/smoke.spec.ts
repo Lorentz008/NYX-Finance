@@ -114,6 +114,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await page.goto("/dashboard/integrations");
     await expect(page.getByText(/Direct Receiving Bank & Real UPI Setup/i)).toBeVisible();
     await expect(page.getByText(/Razorpay Route Marketplace Splits/i)).toBeVisible();
+    await expect(page.getByText(/Stripe Connect Marketplace Splits/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /connect with stripe/i })).toBeVisible();
     await expect(page.getByText(/Auto-Mapped Provider & Bank Presets/i)).toBeVisible();
     await page.getByRole("button", { name: /PayPal Activity Export/i }).click();

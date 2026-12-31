@@ -46,6 +46,11 @@ export interface CreateQrResult {
   rawData: Record<string, unknown>;
 }
 
+export interface ConnectSplitSpec {
+  destinationAccountId: string;
+  applicationFeeMinor: number;
+}
+
 export interface CreateLinkInput {
   title: string;
   description?: string;
@@ -58,6 +63,7 @@ export interface CreateLinkInput {
   customerPhone?: string;
   expiresAt?: Date;
   callbackUrl?: string;
+  connectSplit?: ConnectSplitSpec;
 }
 
 export interface CreateLinkResult {
@@ -76,6 +82,7 @@ export interface CreateCheckoutInput {
   customerEmail?: string;
   successUrl: string;
   cancelUrl: string;
+  connectSplit?: ConnectSplitSpec;
   transfers?: Array<{
     account: string;
     amount: number;
@@ -193,6 +200,24 @@ export interface CreateRouteTransferInput {
   notes?: Record<string, string>;
 }
 
+export interface CreatePaymentIntentInput {
+  amountMinor: number;
+  currency: string;
+  description?: string;
+  referenceId?: string;
+  customerEmail?: string;
+  metadata?: Record<string, string>;
+  connectSplit?: ConnectSplitSpec;
+}
+
+export interface CreateConnectTransferInput {
+  destinationAccountId: string;
+  amountMinor: number;
+  currency: string;
+  sourceTransactionId?: string;
+  notes?: Record<string, string>;
+}
+
 export interface ProviderCollectionAdapter {
   readonly providerName: string;
   readonly isSimulated: boolean;
@@ -204,6 +229,12 @@ export interface ProviderCollectionAdapter {
   createPaymentLink(input: CreateLinkInput): Promise<CreateLinkResult>;
   cancelPaymentLink(providerLinkId: string): Promise<{ cancelled: boolean }>;
   createCheckoutSession(input: CreateCheckoutInput): Promise<CreateCheckoutResult>;
+  createPaymentIntent?(input: CreatePaymentIntentInput): Promise<{
+    paymentIntentId: string;
+    clientSecret: string;
+    status: string;
+    rawData: Record<string, unknown>;
+  }>;
   createRefund(input: CreateCollectionRefundInput): Promise<CreateCollectionRefundResult>;
   createPlan?(input: CreateProviderPlanInput): Promise<{
     providerPlanId: string;
@@ -217,6 +248,11 @@ export interface ProviderCollectionAdapter {
   }>;
   cancelSubscription?(providerSubscriptionId: string): Promise<{ cancelled: boolean }>;
   createRouteTransfer?(input: CreateRouteTransferInput): Promise<{
+    transferId: string;
+    status: string;
+    rawData: Record<string, unknown>;
+  }>;
+  createConnectTransfer?(input: CreateConnectTransferInput): Promise<{
     transferId: string;
     status: string;
     rawData: Record<string, unknown>;

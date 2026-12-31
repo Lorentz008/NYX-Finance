@@ -12,6 +12,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { CsvImportPanel } from "@/components/dashboard/csv-import-panel";
 import { ReceivingBankCard } from "@/components/dashboard/receiving-bank-card";
 import { RazorpayRouteCard } from "@/components/dashboard/razorpay-route-card";
+import { StripeConnectSplitCard } from "@/components/dashboard/stripe-connect-card";
 import {
   Dialog,
   DialogContent,
@@ -328,6 +329,7 @@ export default function IntegrationsPage() {
       {/* Capability Catalog */}
       <ReceivingBankCard />
       <RazorpayRouteCard />
+      <StripeConnectSplitCard />
       <CsvImportPanel />
 
       <Card>

@@ -59,6 +59,9 @@ export async function PUT(req: NextRequest) {
       ? {
           ...(existingAddr.receivingProfile ? { receivingProfile: existingAddr.receivingProfile } : {}),
           ...(existingAddr.routeSplitConfig ? { routeSplitConfig: existingAddr.routeSplitConfig } : {}),
+          ...(existingAddr.stripeConnectSplitConfig
+            ? { stripeConnectSplitConfig: existingAddr.stripeConnectSplitConfig }
+            : {}),
           ...parsed.address,
         }
       : ctx.organization.address ?? undefined;

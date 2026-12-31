@@ -67,7 +67,7 @@ export async function PATCH(
 
     if (action === "cancel") {
       if (
-        sub.provider === "razorpay" &&
+        (sub.provider === "razorpay" || sub.provider === "stripe") &&
         sub.providerConnectionId &&
         sub.providerSubscriptionId
       ) {

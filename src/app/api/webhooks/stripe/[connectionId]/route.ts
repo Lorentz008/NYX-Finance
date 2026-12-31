@@ -27,6 +27,10 @@ interface StripeEventPayload {
       payment_intent?: string;
       payment_status?: string;
       status?: string;
+      subscription?: string;
+      client_reference_id?: string;
+      current_period_start?: number;
+      current_period_end?: number;
       created?: number;
       metadata?: Record<string, string>;
     };
@@ -139,19 +143,106 @@ export async function POST(
 
   const obj = parsed.data?.object;
   if (obj?.id) {
+    // Handle Stripe Subscriptions lifecycle & Checkout Session subscription activation
+    if (
+      parsed.type === "customer.subscription.updated" ||
+      parsed.type === "customer.subscription.deleted"
+    ) {
+      const existingSub = await prisma.subscription.findFirst({
+        where: {
+          organizationId: connection.organizationId,
+          OR: [
+            { providerSubscriptionId: obj.id },
+            ...(obj.metadata?.nyxSubscriptionId ? [{ id: obj.metadata.nyxSubscriptionId }] : []),
+          ],
+        },
+      });
+      if (existingSub) {
+        const subStatus =
+          parsed.type === "customer.subscription.deleted" || obj.status === "canceled"
+            ? "CANCELLED"
+            : obj.status === "past_due" || obj.status === "unpaid"
+              ? "PAST_DUE"
+              : obj.status === "trialing"
+                ? "TRIALING"
+                : "ACTIVE";
+
+        await prisma.subscription.update({
+          where: { id: existingSub.id },
+          data: {
+            providerSubscriptionId: obj.id,
+            status: subStatus,
+            ...(obj.current_period_start
+              ? { currentPeriodStart: new Date(obj.current_period_start * 1000) }
+              : {}),
+            ...(obj.current_period_end
+              ? { currentPeriodEnd: new Date(obj.current_period_end * 1000) }
+              : {}),
+            ...(obj.current_period_end
+              ? { nextBillingAt: new Date(obj.current_period_end * 1000) }
+              : {}),
+            ...(subStatus === "CANCELLED" ? { cancelledAt: new Date() } : {}),
+          },
+        });
+      }
+    }
+
+    if (parsed.type === "checkout.session.completed" && obj.subscription) {
+      await prisma.subscription.updateMany({
+        where: {
+          organizationId: connection.organizationId,
+          OR: [
+            { providerSubscriptionId: obj.id },
+            ...(obj.metadata?.nyxSubscriptionId ? [{ id: obj.metadata.nyxSubscriptionId }] : []),
+          ],
+        },
+        data: {
+          providerSubscriptionId: obj.subscription,
+          status: "ACTIVE",
+        },
+      });
+    }
+
     const amountMinor = obj.amount_total ?? obj.amount_received ?? obj.amount ?? 0;
     const currency = (obj.currency || "usd").toUpperCase();
 
     if (
       (parsed.type === "checkout.session.completed" ||
+        parsed.type === "checkout.session.async_payment_succeeded" ||
         parsed.type === "payment_intent.succeeded" ||
         parsed.type === "payment_intent.payment_failed" ||
         parsed.type === "charge.refunded") &&
       amountMinor > 0
     ) {
-      const matchedLink = await prisma.paymentLink.findFirst({
-        where: { organizationId: connection.organizationId, providerLinkId: obj.id },
+      const txId = obj.payment_intent || obj.id;
+      let matchedLink = await prisma.paymentLink.findFirst({
+        where: {
+          organizationId: connection.organizationId,
+          OR: [
+            { providerLinkId: obj.id },
+            ...(obj.metadata?.shortCode ? [{ shortCode: obj.metadata.shortCode }] : []),
+            ...(obj.metadata?.paymentLinkId ? [{ id: obj.metadata.paymentLinkId }] : []),
+          ],
+        },
       });
+
+      if (!matchedLink) {
+        const ord = await prisma.order.findFirst({
+          where: {
+            organizationId: connection.organizationId,
+            providerOrderId: txId,
+          },
+        });
+        const ordNotes = ord?.notes as { shortCode?: string } | null;
+        if (ordNotes?.shortCode) {
+          matchedLink = await prisma.paymentLink.findFirst({
+            where: {
+              organizationId: connection.organizationId,
+              shortCode: ordNotes.shortCode,
+            },
+          });
+        }
+      }
 
       const txStatus =
         parsed.type === "charge.refunded"
@@ -160,11 +251,11 @@ export async function POST(
             ? "FAILED"
             : "SUCCESSFUL";
 
-      const txId = obj.payment_intent || obj.id;
-      await upsertExternalTransaction({
+      const upsertedTx = await upsertExternalTransaction({
         organizationId: connection.organizationId,
         providerConnectionId: connection.id,
         paymentLinkId: matchedLink?.id ?? null,
+        invoiceId: matchedLink?.invoiceId ?? null,
         provider: "stripe",
         sourceType: "WEBHOOK",
         externalTransactionId: txId,
@@ -182,6 +273,92 @@ export async function POST(
         isSimulated: connection.mode === "TEST",
         rawData: parsed as unknown as Record<string, unknown>,
       });
+
+      if (txStatus === "SUCCESSFUL" && matchedLink) {
+        await prisma.$transaction(async (tx) => {
+          const alreadyOrderPaid = await tx.order.findFirst({
+            where: {
+              organizationId: connection.organizationId,
+              providerOrderId: txId,
+              status: "PAID",
+            },
+          });
+
+          if (!alreadyOrderPaid) {
+            await tx.$queryRaw`
+              SELECT id FROM "PaymentLink"
+              WHERE id = ${matchedLink.id} AND "organizationId" = ${connection.organizationId}
+              FOR UPDATE
+            `;
+            const freshLink = await tx.paymentLink.findUnique({ where: { id: matchedLink.id } });
+            if (freshLink && freshLink.status !== "CANCELLED" && freshLink.status !== "EXPIRED") {
+              const applied = Math.min(
+                amountMinor,
+                Math.max(0, freshLink.amountMinor - freshLink.amountPaidMinor)
+              );
+              if (applied > 0) {
+                const nextPaid = freshLink.amountPaidMinor + applied;
+                await tx.paymentLink.update({
+                  where: { id: freshLink.id },
+                  data: {
+                    amountPaidMinor: nextPaid,
+                    status: nextPaid >= freshLink.amountMinor ? "PAID" : "PARTIALLY_PAID",
+                  },
+                });
+              }
+            }
+            await tx.order.updateMany({
+              where: {
+                organizationId: connection.organizationId,
+                providerOrderId: txId,
+                status: { not: "PAID" },
+              },
+              data: { status: "PAID", amountPaidMinor: amountMinor },
+            });
+          }
+
+          if (matchedLink.invoiceId) {
+            const alreadyAllocated = await tx.invoicePayment.findFirst({
+              where: {
+                organizationId: connection.organizationId,
+                invoiceId: matchedLink.invoiceId,
+                externalTransactionId: upsertedTx.id,
+              },
+            });
+            if (!alreadyAllocated) {
+              const inv = await tx.invoice.findUnique({ where: { id: matchedLink.invoiceId } });
+              if (inv && inv.invoiceStatus !== "CANCELLED") {
+                const appliedInv = Math.min(
+                  amountMinor,
+                  Math.max(0, inv.amountMinor - inv.amountPaidMinor)
+                );
+                if (appliedInv > 0) {
+                  const nextInvPaid = inv.amountPaidMinor + appliedInv;
+                  const nextInvStatus = nextInvPaid >= inv.amountMinor ? "PAID" : "PARTIALLY_PAID";
+                  await tx.invoicePayment.create({
+                    data: {
+                      organizationId: connection.organizationId,
+                      invoiceId: inv.id,
+                      externalTransactionId: upsertedTx.id,
+                      allocatedMinor: appliedInv,
+                      currency,
+                      note: `Stripe Webhook confirmed (${txId})`,
+                    },
+                  });
+                  await tx.invoice.update({
+                    where: { id: inv.id },
+                    data: {
+                      amountPaidMinor: nextInvPaid,
+                      invoiceStatus: nextInvStatus,
+                      paidAt: nextInvStatus === "PAID" ? new Date() : inv.paidAt,
+                    },
+                  });
+                }
+              }
+            }
+          }
+        });
+      }
 
       await prisma.paymentRequest.updateMany({
         where: { organizationId: connection.organizationId, providerSessionId: obj.id },

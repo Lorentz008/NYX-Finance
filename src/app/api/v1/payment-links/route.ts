@@ -8,6 +8,10 @@ import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-li
 import { generateShortCode } from "@/lib/crypto";
 import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
 import { extractReceivingProfileFromAddress } from "@/lib/payments/upi-and-bank";
+import {
+  computeStripeConnectFeeSplit,
+  extractStripeSplitConfigFromAddress,
+} from "@/lib/integrations/stripe/connect-splits";
 import { recordAuditLog } from "@/lib/audit";
 
 const createLinkSchema = z.object({
@@ -96,6 +100,20 @@ export async function POST(req: NextRequest) {
         ctx.organization.id,
         parsed.providerConnectionId
       );
+      let connectSplit: { destinationAccountId: string; applicationFeeMinor: number } | undefined;
+      if (connection.provider === "STRIPE") {
+        const splitCfg = extractStripeSplitConfigFromAddress(ctx.organization.address);
+        const split = computeStripeConnectFeeSplit({
+          grossAmountMinor: parsed.amountMinor,
+          config: splitCfg,
+        });
+        if (split.shouldSplit && splitCfg.destinationAccountId) {
+          connectSplit = {
+            destinationAccountId: splitCfg.destinationAccountId,
+            applicationFeeMinor: split.applicationFeeMinor,
+          };
+        }
+      }
       const remote = await adapter.createPaymentLink({
         title: parsed.title.trim(),
         description: parsed.description?.trim(),
@@ -107,6 +125,7 @@ export async function POST(req: NextRequest) {
         customerEmail: email,
         customerPhone: parsed.customerPhone?.trim(),
         expiresAt: expiresAtDate,
+        connectSplit,
       });
       providerName = adapter.providerName;
       providerConnectionId = connection.id;

@@ -76,8 +76,12 @@ export async function POST(req: NextRequest) {
       ? new Date(now.getTime() + plan.trialDays * 86_400_000)
       : addInterval(now, plan.interval);
 
-    // Real Razorpay Subscriptions / UPI AutoPay path when plan is backed by a connected Razorpay account
-    if (plan.provider === "razorpay" && plan.providerConnectionId && plan.providerPlanId) {
+    // Real Razorpay or Stripe Recurring Subscription path when plan is backed by a connected provider
+    if (
+      (plan.provider === "razorpay" || plan.provider === "stripe") &&
+      plan.providerConnectionId &&
+      plan.providerPlanId
+    ) {
       const { connection, adapter } = await loadTenantConnectionAdapter(
         ctx.organization.id,
         plan.providerConnectionId
@@ -103,13 +107,20 @@ export async function POST(req: NextRequest) {
         },
       });
 
+      const isStripe = connection.provider === "STRIPE";
+      const mandateType = isStripe
+        ? "STRIPE_RECURRING"
+        : parsed.method === "UPI"
+          ? "RAZORPAY_UPI_AUTOPAY"
+          : "RAZORPAY_MANDATE";
+
       const subscription = await prisma.subscription.create({
         data: {
           organizationId: ctx.organization.id,
           planId: plan.id,
           customerId: customer.id,
           providerConnectionId: connection.id,
-          provider: "razorpay",
+          provider: connection.provider.toLowerCase(),
           providerSubscriptionId: remoteSub.providerSubscriptionId,
           mode: connection.mode,
           status: isTrial ? "TRIALING" : "ACTIVE",
@@ -117,8 +128,7 @@ export async function POST(req: NextRequest) {
           currentPeriodEnd: periodEnd,
           nextBillingAt: periodEnd,
           isSimulated: connection.mode === "TEST",
-          mandateType:
-            parsed.method === "UPI" ? "RAZORPAY_UPI_AUTOPAY" : "RAZORPAY_MANDATE",
+          mandateType,
         },
         include: { plan: true, customer: true },
       });
@@ -127,10 +137,11 @@ export async function POST(req: NextRequest) {
         organizationId: ctx.organization.id,
         actorId: ctx.userId,
         actorEmail: ctx.userEmail,
-        action: "subscription.razorpay_created",
+        action: isStripe ? "subscription.stripe_created" : "subscription.razorpay_created",
         resourceType: "Subscription",
         resourceId: subscription.id,
         metadata: {
+          provider: connection.provider.toLowerCase(),
           providerSubscriptionId: remoteSub.providerSubscriptionId,
           mandateType: subscription.mandateType,
         },

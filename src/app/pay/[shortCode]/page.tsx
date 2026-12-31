@@ -49,6 +49,12 @@ interface PublicLinkData {
     available: boolean;
     mode: string;
   };
+  stripeCheckout?: {
+    available: boolean;
+    hasPublishableKey: boolean;
+    mode: string;
+    hostedUrl: string | null;
+  };
   receivingChannels?: {
     upiUri: string | null;
     upiVpa: string | null;
@@ -82,11 +88,25 @@ export default function PublicPaymentLinkPage() {
   const [outcome, setOutcome] = useState<"captured" | "failed">("captured");
   const [submitting, setSubmitting] = useState(false);
   const [razorpayBusy, setRazorpayBusy] = useState(false);
+  const [stripeBusy, setStripeBusy] = useState(false);
+  const [stripeMounted, setStripeMounted] = useState(false);
+  const [stripeIntentId, setStripeIntentId] = useState<string | null>(null);
+  const [stripeRuntime, setStripeRuntime] = useState<{
+    stripe: {
+      confirmPayment: (opts: {
+        elements: unknown;
+        confirmParams: { return_url: string };
+        redirect: "if_required";
+      }) => Promise<{ error?: { message?: string }; paymentIntent?: { id: string; status: string } }>;
+    };
+    elements: unknown;
+  } | null>(null);
   const [receipt, setReceipt] = useState<{
     id: string;
     status: string;
     amountMinor: number;
     verified?: boolean;
+    providerLabel?: string;
   } | null>(null);
   const [utrReference, setUtrReference] = useState("");
   const [utrMethod, setUtrMethod] = useState<"UPI" | "BANK_TRANSFER">("UPI");
@@ -280,6 +300,130 @@ export default function PublicPaymentLinkPage() {
     }
   }
 
+  function loadStripeJsScript(): Promise<boolean> {
+    if (typeof window === "undefined") return Promise.resolve(false);
+    const w = window as unknown as { Stripe?: unknown };
+    if (w.Stripe) return Promise.resolve(true);
+
+    return new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "https://js.stripe.com/v3/";
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  }
+
+  async function handleStartStripeElements() {
+    if (!link) return;
+    setStripeBusy(true);
+    try {
+      const loaded = await loadStripeJsScript();
+      if (!loaded) {
+        throw new Error("Could not load Stripe.js SDK.");
+      }
+
+      const amountMinor = link.allowPartial
+        ? parseMajorToMinor(partialMajor, link.currency)
+        : undefined;
+
+      const intentRes = await fetch(`/api/pay/${shortCode}/stripe-intent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amountMinor,
+          customerName: customerName.trim() || undefined,
+          customerEmail: customerEmail.trim() || undefined,
+        }),
+      });
+      const intentJson = await intentRes.json();
+      if (!intentRes.ok) {
+        throw new Error(intentJson?.error?.message || "Failed to initialize Stripe PaymentIntent.");
+      }
+      if (!intentJson.publishableKey) {
+        if (intentJson.hostedCheckoutUrl) {
+          window.location.href = intentJson.hostedCheckoutUrl;
+          return;
+        }
+        throw new Error("Stripe publishable key (pk_...) not configured on this connection.");
+      }
+
+      type StripeElementsInstance = {
+        create: (type: "payment") => { mount: (selector: string) => void };
+      };
+      type StripeInstance = {
+        elements: (opts: { clientSecret: string }) => StripeElementsInstance;
+        confirmPayment: (opts: {
+          elements: unknown;
+          confirmParams: { return_url: string };
+          redirect: "if_required";
+        }) => Promise<{ error?: { message?: string }; paymentIntent?: { id: string; status: string } }>;
+      };
+      type StripeCtor = (pk: string) => StripeInstance;
+
+      const w = window as unknown as { Stripe?: StripeCtor };
+      if (!w.Stripe) {
+        throw new Error("Stripe.js global unavailable.");
+      }
+
+      const stripe = w.Stripe(intentJson.publishableKey);
+      const elements = stripe.elements({ clientSecret: intentJson.clientSecret });
+      setStripeRuntime({ stripe, elements });
+      setStripeIntentId(intentJson.paymentIntentId);
+      setStripeMounted(true);
+
+      requestAnimationFrame(() => {
+        const container = document.getElementById("nyx-stripe-payment-element");
+        if (container) {
+          container.innerHTML = "";
+          const paymentElement = elements.create("payment");
+          paymentElement.mount("#nyx-stripe-payment-element");
+        }
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not initialize Stripe checkout");
+    } finally {
+      setStripeBusy(false);
+    }
+  }
+
+  async function handleConfirmStripePayment() {
+    if (!stripeRuntime || !stripeIntentId || !link) return;
+    setStripeBusy(true);
+    try {
+      const result = await stripeRuntime.stripe.confirmPayment({
+        elements: stripeRuntime.elements,
+        confirmParams: { return_url: window.location.href },
+        redirect: "if_required",
+      });
+
+      if (result.error) {
+        throw new Error(result.error.message || "Card confirmation failed.");
+      }
+
+      const piId = result.paymentIntent?.id || stripeIntentId;
+      const verifyRes = await fetch(`/api/pay/${shortCode}/stripe-verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentIntentId: piId }),
+      });
+      const verifyJson = await verifyRes.json();
+      if (!verifyRes.ok) {
+        throw new Error(verifyJson?.error?.message || "Stripe payment verification failed.");
+      }
+
+      setReceipt({ ...verifyJson.payment, verified: true, providerLabel: "Stripe" });
+      setLink((prev) => (prev ? { ...prev, ...verifyJson.paymentLink } : prev));
+      setStripeMounted(false);
+      toast.success("Payment verified via Stripe");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Stripe payment failed");
+    } finally {
+      setStripeBusy(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F7F8FA] text-sm text-[#64748B]">
@@ -402,7 +546,7 @@ export default function PublicPaymentLinkPage() {
               <div>
                 <div className="font-semibold text-[#172033]">
                   {receipt.verified
-                    ? "Verified Razorpay Payment Captured"
+                    ? `Verified ${receipt.providerLabel || "Gateway"} Payment Captured`
                     : receipt.status === "CAPTURED"
                       ? "Simulated Payment Succeeded"
                       : "Simulated Payment Failed"}
@@ -416,6 +560,63 @@ export default function PublicPaymentLinkPage() {
 
           {payable ? (
             <div className="mt-5 space-y-5">
+              {/* Live Embedded Stripe PaymentElement (Cards / Apple Pay / Google Pay / Link) */}
+              {link.stripeCheckout?.available && (
+                <div className="space-y-3 rounded-xl border border-[#635BFF]/30 bg-[#EEF2FF]/60 p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-[#172033]">
+                      Pay via Stripe (Cards · Apple Pay · Google Pay · Bank)
+                    </div>
+                    <span className="rounded bg-[#635BFF] px-2 py-0.5 text-[10px] font-semibold text-white">
+                      Stripe {link.stripeCheckout.mode}
+                    </span>
+                  </div>
+
+                  {stripeMounted ? (
+                    <div className="space-y-3">
+                      <div
+                        id="nyx-stripe-payment-element"
+                        className="rounded-lg border border-[#E5E7EB] bg-white p-3"
+                      />
+                      <Button
+                        type="button"
+                        className="w-full"
+                        disabled={stripeBusy}
+                        onClick={handleConfirmStripePayment}
+                      >
+                        <Lock className="mr-1.5 h-4 w-4" />
+                        {stripeBusy
+                          ? "Confirming with Stripe..."
+                          : `Confirm & Pay ${formatMoney(remainingMinor, link.currency)}`}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {link.stripeCheckout.hasPublishableKey && (
+                        <Button
+                          type="button"
+                          className="w-full"
+                          disabled={stripeBusy}
+                          onClick={handleStartStripeElements}
+                        >
+                          <CreditCard className="mr-1.5 h-4 w-4" />
+                          {stripeBusy
+                            ? "Loading Stripe Card Form..."
+                            : `Pay ${formatMoney(remainingMinor, link.currency)} Inline with Stripe`}
+                        </Button>
+                      )}
+                      {link.stripeCheckout.hostedUrl && (
+                        <Button asChild type="button" variant="secondary" className="w-full">
+                          <a href={link.stripeCheckout.hostedUrl}>
+                            Open Stripe Hosted Checkout Page
+                          </a>
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Live Razorpay Checkout.js Modal (Cards / UPI / NetBanking / Wallets) */}
               {link.razorpayCheckout?.available && (
                 <div className="space-y-3 rounded-xl border border-[#635BFF]/30 bg-[#EEF2FF]/60 p-4">

@@ -8,8 +8,12 @@ import type {
   CreateCheckoutResult,
   CreateCollectionRefundInput,
   CreateCollectionRefundResult,
+  CreateConnectTransferInput,
   CreateLinkInput,
   CreateLinkResult,
+  CreatePaymentIntentInput,
+  CreateProviderPlanInput,
+  CreateProviderSubscriptionInput,
   CreateQrInput,
   CreateQrResult,
   FetchPaymentsResult,
@@ -98,7 +102,7 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
 
   private async requestForm<T>(
     path: string,
-    method: "GET" | "POST" = "GET",
+    method: "GET" | "POST" | "DELETE" = "GET",
     params?: URLSearchParams,
     extraHeaders?: Record<string, string>
   ): Promise<T> {
@@ -185,6 +189,16 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
     }
     if (input.customerEmail) params.set("customer_email", input.customerEmail);
     if (input.referenceId) params.set("client_reference_id", input.referenceId);
+    if (input.connectSplit) {
+      params.set(
+        "payment_intent_data[application_fee_amount]",
+        String(input.connectSplit.applicationFeeMinor)
+      );
+      params.set(
+        "payment_intent_data[transfer_data][destination]",
+        input.connectSplit.destinationAccountId
+      );
+    }
 
     const session = await this.requestForm<{
       id: string;
@@ -226,6 +240,16 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
     params.set("line_items[0][quantity]", "1");
     if (input.customerEmail) params.set("customer_email", input.customerEmail);
     if (input.referenceId) params.set("client_reference_id", input.referenceId);
+    if (input.connectSplit) {
+      params.set(
+        "payment_intent_data[application_fee_amount]",
+        String(input.connectSplit.applicationFeeMinor)
+      );
+      params.set(
+        "payment_intent_data[transfer_data][destination]",
+        input.connectSplit.destinationAccountId
+      );
+    }
 
     const session = await this.requestForm<{
       id: string;
@@ -239,6 +263,127 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
       status: "CREATED",
       isSimulated: false,
       rawData: session as unknown as Record<string, unknown>,
+    };
+  }
+
+  async createPaymentIntent(input: CreatePaymentIntentInput) {
+    const params = new URLSearchParams();
+    params.set("amount", String(input.amountMinor));
+    params.set("currency", input.currency.toLowerCase());
+    params.set("automatic_payment_methods[enabled]", "true");
+    if (input.description) params.set("description", input.description.slice(0, 250));
+    if (input.customerEmail) params.set("receipt_email", input.customerEmail);
+    if (input.referenceId) params.set("metadata[referenceId]", input.referenceId);
+    if (input.metadata) {
+      for (const [k, v] of Object.entries(input.metadata)) {
+        params.set(`metadata[${k}]`, v);
+      }
+    }
+    if (input.connectSplit) {
+      params.set("application_fee_amount", String(input.connectSplit.applicationFeeMinor));
+      params.set("transfer_data[destination]", input.connectSplit.destinationAccountId);
+    }
+
+    const pi = await this.requestForm<{
+      id: string;
+      client_secret: string;
+      status: string;
+    }>("/payment_intents", "POST", params);
+
+    return {
+      paymentIntentId: pi.id,
+      clientSecret: pi.client_secret,
+      status: pi.status,
+      rawData: pi as unknown as Record<string, unknown>,
+    };
+  }
+
+  async createPlan(input: CreateProviderPlanInput) {
+    const params = new URLSearchParams();
+    params.set("unit_amount", String(input.amountMinor));
+    params.set("currency", input.currency.toLowerCase());
+    params.set("recurring[interval]", input.interval === "ANNUAL" ? "year" : "month");
+    if (input.interval === "QUARTERLY") {
+      params.set("recurring[interval_count]", "3");
+    }
+    params.set("product_data[name]", input.name.slice(0, 120));
+
+    const price = await this.requestForm<{ id: string }>("/prices", "POST", params);
+    return {
+      providerPlanId: price.id,
+      rawData: price as unknown as Record<string, unknown>,
+    };
+  }
+
+  async createSubscription(input: CreateProviderSubscriptionInput) {
+    const baseAppUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    const params = new URLSearchParams();
+    params.set("mode", "subscription");
+    params.set("success_url", `${baseAppUrl}/dashboard/subscriptions?checkout=success`);
+    params.set("cancel_url", `${baseAppUrl}/dashboard/subscriptions?checkout=cancel`);
+    params.set("line_items[0][price]", input.providerPlanId);
+    params.set("line_items[0][quantity]", "1");
+    if (input.customerEmail) params.set("customer_email", input.customerEmail);
+    if (input.trialDays && input.trialDays > 0) {
+      params.set("subscription_data[trial_period_days]", String(input.trialDays));
+    }
+    if (input.notes) {
+      for (const [k, v] of Object.entries(input.notes)) {
+        params.set(`metadata[${k}]`, v);
+        params.set(`subscription_data[metadata][${k}]`, v);
+      }
+    }
+
+    const session = await this.requestForm<{
+      id: string;
+      url: string;
+      status: string;
+      subscription?: string | null;
+    }>("/checkout/sessions", "POST", params);
+
+    return {
+      providerSubscriptionId: session.subscription || session.id,
+      shortUrl: session.url,
+      status: session.status || "incomplete",
+      rawData: session as unknown as Record<string, unknown>,
+    };
+  }
+
+  async cancelSubscription(providerSubscriptionId: string) {
+    if (providerSubscriptionId.startsWith("cs_")) {
+      await this.requestForm(`/checkout/sessions/${providerSubscriptionId}/expire`, "POST");
+      return { cancelled: true };
+    }
+    const res = await this.requestForm<{ status?: string }>(
+      `/subscriptions/${providerSubscriptionId}`,
+      "DELETE"
+    );
+    return { cancelled: res.status === "canceled" || true };
+  }
+
+  async createConnectTransfer(input: CreateConnectTransferInput) {
+    const params = new URLSearchParams();
+    params.set("amount", String(input.amountMinor));
+    params.set("currency", input.currency.toLowerCase());
+    params.set("destination", input.destinationAccountId);
+    if (input.sourceTransactionId) {
+      params.set("source_transaction", input.sourceTransactionId);
+    }
+    if (input.notes) {
+      for (const [k, v] of Object.entries(input.notes)) {
+        params.set(`metadata[${k}]`, v);
+      }
+    }
+
+    const transfer = await this.requestForm<{ id: string; reversed?: boolean }>(
+      "/transfers",
+      "POST",
+      params
+    );
+    return {
+      transferId: transfer.id,
+      status: transfer.reversed ? "REVERSED" : "PAID",
+      rawData: transfer as unknown as Record<string, unknown>,
     };
   }
 

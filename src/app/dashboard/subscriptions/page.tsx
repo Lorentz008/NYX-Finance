@@ -70,8 +70,10 @@ export default function SubscriptionsPage() {
     queryKey: ["integrations-mini-subs"],
     queryFn: async () => (await fetch("/api/v1/integrations")).json(),
   });
-  const razorpayConns = (integrationsData?.connections ?? []).filter(
-    (c) => c.provider === "RAZORPAY" && c.connectionStatus !== "DISCONNECTED"
+  const recurringConns = (integrationsData?.connections ?? []).filter(
+    (c) =>
+      (c.provider === "RAZORPAY" || c.provider === "STRIPE") &&
+      c.connectionStatus !== "DISCONNECTED"
   );
 
   const { data: plansData } = useQuery<{ plans: PlanRow[] }>({
@@ -264,9 +266,9 @@ export default function SubscriptionsPage() {
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="text-sm">{p.name}</CardTitle>
-                {p.provider === "razorpay" && (
+                {(p.provider === "razorpay" || p.provider === "stripe") && (
                   <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#4F46E5]">
-                    Razorpay AutoPay
+                    {p.provider === "stripe" ? "Stripe Recurring" : "Razorpay AutoPay"}
                   </span>
                 )}
               </div>
@@ -382,14 +384,18 @@ export default function SubscriptionsPage() {
               <Label>Plan Name</Label>
               <Input value={planName} onChange={(e) => setPlanName(e.target.value)} required placeholder="Pro Monthly" />
             </div>
-            {razorpayConns.length > 0 && (
+            {recurringConns.length > 0 && (
               <div className="space-y-1.5">
                 <Label>Gateway Mandate Provider</Label>
                 <Select value={planConnectionId} onChange={(e) => setPlanConnectionId(e.target.value)}>
                   <option value="">NYX Sandbox Simulator</option>
-                  {razorpayConns.map((c) => (
+                  {recurringConns.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.displayName} (Razorpay UPI AutoPay / e-Mandate · {c.mode})
+                      {c.displayName} (
+                      {c.provider === "STRIPE"
+                        ? "Stripe Recurring Card / SEPA"
+                        : "Razorpay UPI AutoPay / e-Mandate"}{" "}
+                      · {c.mode})
                     </option>
                   ))}
                 </Select>

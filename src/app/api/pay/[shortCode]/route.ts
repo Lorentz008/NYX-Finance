@@ -9,6 +9,8 @@ import {
   buildUpiPaymentUri,
   extractReceivingProfileFromAddress,
 } from "@/lib/payments/upi-and-bank";
+import { decryptJson } from "@/lib/security/encryption";
+import type { DecryptedProviderCredentials } from "@/lib/integrations/base/types";
 
 const payLinkSchema = z.object({
   method: z.enum([
@@ -41,7 +43,13 @@ export async function GET(
           select: { name: true, supportEmail: true, mode: true, isDemo: true, address: true },
         },
         providerConnection: {
-          select: { id: true, provider: true, mode: true, connectionStatus: true },
+          select: {
+            id: true,
+            provider: true,
+            mode: true,
+            connectionStatus: true,
+            encryptedCredentials: true,
+          },
         },
         payments: {
           select: { id: true, amountMinor: true, status: true, method: true, createdAt: true },
@@ -104,6 +112,23 @@ export async function GET(
         remainingMinor > 0
     );
 
+    let stripeHasPublishableKey = false;
+    if (conn && conn.provider === "STRIPE" && conn.encryptedCredentials) {
+      try {
+        const creds = decryptJson<DecryptedProviderCredentials>(conn.encryptedCredentials);
+        stripeHasPublishableKey = Boolean(creds.apiKeyId?.trim().startsWith("pk_"));
+      } catch {
+        stripeHasPublishableKey = false;
+      }
+    }
+
+    const stripeCheckoutAvailable = Boolean(
+      conn &&
+        conn.provider === "STRIPE" &&
+        conn.connectionStatus !== "DISCONNECTED" &&
+        remainingMinor > 0
+    );
+
     let invoiceSummary: {
       invoiceNumber: string;
       discountMinor: number;
@@ -155,6 +180,12 @@ export async function GET(
         razorpayCheckout: {
           available: razorpayCheckoutAvailable,
           mode: conn?.mode ?? link.mode,
+        },
+        stripeCheckout: {
+          available: stripeCheckoutAvailable,
+          hasPublishableKey: stripeHasPublishableKey,
+          mode: conn?.mode ?? link.mode,
+          hostedUrl: link.providerUrl,
         },
         receivingChannels: {
           upiUri,
