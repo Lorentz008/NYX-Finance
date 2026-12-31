@@ -6,6 +6,7 @@ import type { DecryptedProviderCredentials, ProviderCollectionAdapter } from "./
 import { RazorpayCollectionAdapter } from "./razorpay/adapter";
 import { StripeCollectionAdapter } from "./stripe/adapter";
 import { MockCollectionAdapter } from "./mock/adapter";
+import { PayPalCollectionAdapter } from "./paypal/adapter";
 
 export function buildAdapterFromConnection(connection: ProviderConnection): ProviderCollectionAdapter {
   let creds: DecryptedProviderCredentials = {};
@@ -30,8 +31,14 @@ export function buildAdapterFromConnection(connection: ProviderConnection): Prov
       });
     case "MOCK":
       return new MockCollectionAdapter({ webhookSecret });
-    case "CSV":
     case "PAYPAL":
+      return new PayPalCollectionAdapter({
+        clientId: creds.apiKeyId || "",
+        clientSecret: creds.apiSecret || "",
+        sandbox: connection.mode === "TEST",
+        webhookSecret,
+      });
+    case "CSV":
     default:
       throw new HttpError(
         400,

@@ -5,9 +5,11 @@ export async function sendTransactionalEmail(params: {
   subject: string;
   html: string;
   previewUrl?: string;
+  fromOverride?: string | null;
+  replyTo?: string | null;
 }): Promise<{ delivered: boolean; mode: "resend" | "sandbox_log" }> {
   const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.EMAIL_FROM || "NYX <noreply@nyxpay.dev>";
+  const from = params.fromOverride?.trim() || process.env.EMAIL_FROM || "NYX <noreply@nyxpay.dev>";
 
   if (!apiKey) {
     logStructured("info", "transactional_email_sandbox_preview", {
@@ -28,6 +30,7 @@ export async function sendTransactionalEmail(params: {
       body: JSON.stringify({
         from,
         to: [params.to],
+        ...(params.replyTo?.trim() ? { reply_to: params.replyTo.trim() } : {}),
         subject: params.subject,
         html: params.html,
       }),

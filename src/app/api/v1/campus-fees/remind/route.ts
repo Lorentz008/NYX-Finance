@@ -8,6 +8,12 @@ import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { sendTransactionalEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
+import { extractWhitelabelConfigFromAddress } from "@/lib/branding/whitelabel";
+import {
+  extractWhatsAppConfigFromAddress,
+  sendWhatsAppCloudMessage,
+} from "@/lib/notifications/whatsapp";
+import { issueCustomerPortalToken } from "@/lib/portal/portal-token";
 
 const remindSchema = z
   .object({
@@ -52,7 +58,7 @@ export async function POST(req: NextRequest) {
     const invoices = await prisma.invoice.findMany({
       where,
       include: {
-        customer: { select: { name: true, email: true } },
+        customer: { select: { id: true, name: true, email: true, phone: true } },
       },
       take: 100,
     });
@@ -64,6 +70,14 @@ export async function POST(req: NextRequest) {
         "No unpaid or partially paid student fee invoices matched."
       );
     }
+
+    const branding = extractWhitelabelConfigFromAddress(ctx.organization.address);
+    const waConfig = extractWhatsAppConfigFromAddress(ctx.organization.address);
+    const effectiveOrigin =
+      branding.enabled && branding.customDomain
+        ? `https://${branding.customDomain}`
+        : appOrigin;
+    const brandName = branding.brandDisplayName || ctx.organization.name;
 
     const linkIds = invoices
       .map((i) => i.paymentLinkId)
@@ -78,6 +92,7 @@ export async function POST(req: NextRequest) {
 
     let sentCount = 0;
     let deliveredCount = 0;
+    let whatsappDeliveredCount = 0;
 
     for (const inv of invoices) {
       if (!inv.customer?.email) continue;
@@ -91,7 +106,13 @@ export async function POST(req: NextRequest) {
       const roll = snap.rollNumber || inv.invoiceNumber;
       const campaignTitle = snap.campaignTitle || "Campus Fee";
       const shortCode = inv.paymentLinkId ? linkMap.get(inv.paymentLinkId) : null;
-      const payUrl = shortCode ? `${appOrigin}/pay/${shortCode}` : null;
+      const payUrl = shortCode ? `${effectiveOrigin}/pay/${shortCode}` : null;
+      const portalToken = issueCustomerPortalToken({
+        organizationId: ctx.organization.id,
+        customerId: inv.customer.id,
+        email: inv.customer.email,
+      });
+      const portalUrl = `${effectiveOrigin}/portal?token=${encodeURIComponent(portalToken)}`;
       const dueStr = inv.dueAt
         ? inv.dueAt.toLocaleDateString("en-IN", {
             day: "numeric",
@@ -102,11 +123,13 @@ export async function POST(req: NextRequest) {
 
       const res = await sendTransactionalEmail({
         to: inv.customer.email,
-        subject: `Fee Reminder: ${campaignTitle} (Roll No: ${roll}) — ${ctx.organization.name}`,
-        previewUrl: payUrl || undefined,
+        subject: `Fee Reminder: ${campaignTitle} (Roll No: ${roll}) — ${brandName}`,
+        fromOverride: branding.fromEmail,
+        replyTo: branding.replyToEmail || ctx.organization.supportEmail,
+        previewUrl: payUrl || portalUrl,
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; color: #172033;">
-            <h2 style="margin-bottom: 8px;">${escapeHtml(ctx.organization.name)} — Fee Payment Reminder</h2>
+            <h2 style="margin-bottom: 8px;">${escapeHtml(brandName)} — Fee Payment Reminder</h2>
             <p>Hello ${escapeHtml(inv.customer.name || "Student")},</p>
             <p>This is a reminder for your pending fee under <strong>${escapeHtml(campaignTitle)}</strong>.</p>
             <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
@@ -117,14 +140,28 @@ export async function POST(req: NextRequest) {
             </table>
             ${
               payUrl
-                ? `<p><a href="${escapeHtml(payUrl)}" style="display:inline-block;padding:12px 20px;background:#635BFF;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Pay Now via UPI QR / Bank Transfer</a></p>`
+                ? `<p><a href="${escapeHtml(payUrl)}" style="display:inline-block;padding:12px 20px;background:${escapeHtml(branding.primaryColorHex)};color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">Pay Now via UPI QR / Bank Transfer</a></p>`
                 : ""
             }
+            <p style="font-size:12px;color:#64748B;">View all your invoices &amp; downloadable PDF receipts: <a href="${escapeHtml(portalUrl)}">Open Student Portal</a></p>
           </div>
         `,
       });
       sentCount += 1;
       if (res.delivered) deliveredCount += 1;
+
+      if (waConfig.enabled && inv.customer.phone) {
+        const waRes = await sendWhatsAppCloudMessage({
+          config: waConfig,
+          toPhone: inv.customer.phone,
+          bodyText:
+            `${brandName}: Fee Reminder for "${campaignTitle}" (Roll No: ${roll}). Balance due: ${formatMoney(
+              pendingMinor,
+              inv.currency
+            )}. Due: ${dueStr}.` + (payUrl ? ` Pay online: ${payUrl}` : ""),
+        });
+        if (waRes.delivered) whatsappDeliveredCount += 1;
+      }
     }
 
     await recordAuditLog({
@@ -137,6 +174,7 @@ export async function POST(req: NextRequest) {
       metadata: {
         sentCount,
         deliveredCount,
+        whatsappDeliveredCount,
       },
       ipAddress: getClientIp(req),
     });
@@ -144,6 +182,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       sentCount,
       deliveredCount,
+      whatsappDeliveredCount,
       sandboxLoggedCount: sentCount - deliveredCount,
     });
   } catch (err) {

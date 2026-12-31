@@ -11,9 +11,10 @@ import { assertEntitlementLimit } from "@/lib/billing/entitlements";
 import { recordAuditLog } from "@/lib/audit";
 import { StripeCollectionAdapter } from "@/lib/integrations/stripe/adapter";
 import { RazorpayCollectionAdapter } from "@/lib/integrations/razorpay/adapter";
+import { PayPalCollectionAdapter } from "@/lib/integrations/paypal/adapter";
 
 const connectProviderSchema = z.object({
-  provider: z.enum(["RAZORPAY", "STRIPE", "CSV", "MOCK"]),
+  provider: z.enum(["RAZORPAY", "STRIPE", "PAYPAL", "CSV", "MOCK"]),
   displayName: z.string().trim().min(2).max(100),
   mode: z.enum(["TEST", "LIVE"]).default("TEST"),
   providerAccountId: z.string().trim().max(120).optional().or(z.literal("")),
@@ -74,7 +75,7 @@ export async function GET(req: NextRequest) {
         createdAt: c.createdAt.toISOString(),
         updatedAt: c.updatedAt.toISOString(),
       })),
-      catalog: (["razorpay", "stripe", "csv", "mock"] as ProviderId[]).map((p) => ({
+      catalog: (["razorpay", "stripe", "paypal", "csv", "mock"] as ProviderId[]).map((p) => ({
         provider: p.toUpperCase(),
         capabilities: getDefaultCapabilities(p),
       })),
@@ -139,11 +140,22 @@ export async function POST(req: NextRequest) {
     }
 
     let discoveredAccountId = parsed.providerAccountId || null;
-    if (parsed.verifyImmediately && (parsed.provider === "STRIPE" || parsed.provider === "RAZORPAY")) {
+    if (
+      parsed.verifyImmediately &&
+      (parsed.provider === "STRIPE" ||
+        parsed.provider === "RAZORPAY" ||
+        parsed.provider === "PAYPAL")
+    ) {
       const adapter =
         parsed.provider === "STRIPE"
           ? new StripeCollectionAdapter({ secretKey: secretToken })
-          : new RazorpayCollectionAdapter({ keyId: keyIdToken, keySecret: secretToken });
+          : parsed.provider === "PAYPAL"
+            ? new PayPalCollectionAdapter({
+                clientId: keyIdToken,
+                clientSecret: secretToken,
+                sandbox: parsed.mode === "TEST",
+              })
+            : new RazorpayCollectionAdapter({ keyId: keyIdToken, keySecret: secretToken });
       const check = await adapter.verifyCredentials();
       if (!check.valid) {
         throw new HttpError(

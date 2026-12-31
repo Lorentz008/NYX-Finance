@@ -46,6 +46,9 @@ export default function DisputesPage() {
   const [status, setStatus] = useState("EVIDENCE_SUBMITTED");
   const [evidence, setEvidence] = useState("");
   const [notes, setNotes] = useState("");
+  const [pushToProvider, setPushToProvider] = useState(false);
+  const [providerConnId, setProviderConnId] = useState("");
+  const [providerDisputeId, setProviderDisputeId] = useState("");
   const [saving, setSaving] = useState(false);
 
   const { data, isLoading } = useQuery<{ disputes: DisputeRow[] }>({
@@ -53,11 +56,23 @@ export default function DisputesPage() {
     queryFn: async () => (await fetch("/api/v1/disputes")).json(),
   });
 
+  const { data: intData } = useQuery<{
+    connections: Array<{ id: string; provider: string; displayName: string; mode: string; connectionStatus: string }>;
+  }>({
+    queryKey: ["integrations-disputes"],
+    queryFn: async () => (await fetch("/api/v1/integrations")).json(),
+  });
+  const disputeConns = (intData?.connections ?? []).filter(
+    (c) => (c.provider === "STRIPE" || c.provider === "RAZORPAY") && c.connectionStatus !== "DISCONNECTED"
+  );
+
   function openManage(d: DisputeRow) {
     setSelected(d);
     setStatus(d.status);
     setEvidence(d.evidenceSummary || "");
     setNotes(d.internalNotes || "");
+    setPushToProvider(false);
+    setProviderDisputeId("");
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -72,14 +87,22 @@ export default function DisputesPage() {
           status,
           evidenceSummary: evidence,
           internalNotes: notes,
+          pushToProvider,
+          providerConnectionId: pushToProvider ? providerConnId || disputeConns[0]?.id : undefined,
+          providerDisputeId: pushToProvider ? providerDisputeId.trim() : undefined,
         }),
       });
-      if (!res.ok) throw new Error("Update failed");
-      toast.success("Dispute record updated");
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Update failed");
+      toast.success(
+        json.providerSubmission
+          ? "Dispute updated & evidence pushed to payment gateway"
+          : "Dispute record updated"
+      );
       setSelected(null);
       queryClient.invalidateQueries({ queryKey: ["disputes"] });
-    } catch {
-      toast.error("Error updating dispute");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Error updating dispute");
     } finally {
       setSaving(false);
     }
@@ -189,6 +212,45 @@ export default function DisputesPage() {
               <Label>Internal Notes</Label>
               <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
+            {disputeConns.length > 0 && (
+              <div className="space-y-2.5 rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#172033]">
+                  <input
+                    type="checkbox"
+                    checked={pushToProvider}
+                    onChange={(e) => setPushToProvider(e.target.checked)}
+                    className="h-4 w-4 rounded border-[#CBD5E1]"
+                  />
+                  Push evidence directly to connected Stripe / Razorpay Dispute API
+                </label>
+                {pushToProvider && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <Label>Gateway Connection</Label>
+                      <Select
+                        value={providerConnId || disputeConns[0]?.id || ""}
+                        onChange={(e) => setProviderConnId(e.target.value)}
+                      >
+                        {disputeConns.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.displayName} ({c.provider})
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Provider Dispute ID</Label>
+                      <Input
+                        value={providerDisputeId}
+                        onChange={(e) => setProviderDisputeId(e.target.value)}
+                        placeholder="dp_... or disp_..."
+                        required={pushToProvider}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={() => setSelected(null)}>Cancel</Button>
               <Button type="submit" disabled={saving}>Save Resolution</Button>

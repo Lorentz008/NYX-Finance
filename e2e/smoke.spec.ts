@@ -22,6 +22,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
       "/privacy",
       "/terms",
       "/security",
+      "/portal",
       "/forgot-password",
       "/manifest.webmanifest",
     ]) {
@@ -113,6 +114,8 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
 
     await page.goto("/dashboard/integrations");
     await expect(page.getByText(/Direct Receiving Bank & Real UPI Setup/i)).toBeVisible();
+    await expect(page.getByText(/Official WhatsApp Business Cloud API/i)).toBeVisible();
+    await expect(page.getByText(/Live Bank Feed \/ Account Aggregator Webhook/i)).toBeVisible();
     await expect(page.getByText(/Razorpay Route Marketplace Splits/i)).toBeVisible();
     await expect(page.getByText(/Stripe Connect Marketplace Splits/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /connect with stripe/i })).toBeVisible();
@@ -122,6 +125,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
 
     await page.goto("/dashboard/campus-fees");
     await expect(page.getByText(/Campus & Batch Fee Collection/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Auto-Remind & Late Fees/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /Roll Out Student Fees/i })).toBeVisible();
 
     await page.goto("/dashboard/reconciliation");
@@ -134,6 +138,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await expect(page.getByText("Tally Prime Voucher Export")).toBeVisible();
 
     await page.goto("/dashboard/settings");
+    await expect(page.getByText(/Whitelabel Portal, Custom Domain & Branded Email/i)).toBeVisible();
     await expect(page.getByText(/Active Mobile & Device Sessions/i)).toBeVisible();
     await expect(page.getByRole("link", { name: /Android APK/i })).toBeVisible();
     await expect(page.getByText(/Full Data Export \(JSON\)/i)).toBeVisible();

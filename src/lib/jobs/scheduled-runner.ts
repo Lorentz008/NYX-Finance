@@ -8,6 +8,7 @@ import { syncProviderConnectionIncremental } from "@/lib/integrations/sync-runne
 import type { ProviderCollectionAdapter } from "@/lib/integrations/base/types";
 import { runOrganizationReconciliation } from "@/lib/reconciliation/engine";
 import { autoMatchBankCsvUtrs } from "@/lib/reconciliation/utr-matcher";
+import { runOrganizationFeeAutomation } from "@/lib/campus/automation-rules";
 
 export interface ScheduledCronSummary {
   webhookRetries: {
@@ -26,6 +27,11 @@ export interface ScheduledCronSummary {
   reconciliationRuns: {
     organizationsProcessed: number;
     failed: number;
+  };
+  feeAutomations: {
+    organizationsChecked: number;
+    remindersSent: number;
+    lateFeesApplied: number;
   };
 }
 
@@ -54,6 +60,7 @@ export async function runScheduledJobs(options?: {
     webhookRetries: { scanned: 0, claimed: 0, delivered: 0, failed: 0 },
     providerSyncs: { scanned: 0, claimed: 0, succeeded: 0, failed: 0, recordsSynced: 0 },
     reconciliationRuns: { organizationsProcessed: 0, failed: 0 },
+    feeAutomations: { organizationsChecked: 0, remindersSent: 0, lateFeesApplied: 0 },
   };
 
   // 1. Due outbound webhook retries
@@ -230,6 +237,32 @@ export async function runScheduledJobs(options?: {
         title: "Scheduled Reconciliation Failed",
         message: `Auto-reconciliation failed: ${errMsg}`,
         organizationId: orgId,
+      });
+    }
+  }
+
+  // 4. Automated due/overdue invoice reminders and daily late-fee accrual
+  const activeOrgsForAutomation = await prisma.organization.findMany({
+    where: {
+      ...(options?.organizationId ? { id: options.organizationId } : {}),
+      deletedAt: null,
+    },
+    select: { id: true },
+    take: 50,
+  });
+  for (const org of activeOrgsForAutomation) {
+    try {
+      summary.feeAutomations.organizationsChecked += 1;
+      const autoRes = await runOrganizationFeeAutomation({
+        organizationId: org.id,
+        now,
+      });
+      summary.feeAutomations.remindersSent += autoRes.remindersSentCount;
+      summary.feeAutomations.lateFeesApplied += autoRes.lateFeesAppliedCount;
+    } catch (err) {
+      logStructured("warn", "cron_fee_automation_failed", {
+        organizationId: org.id,
+        error: err instanceof Error ? err.message.slice(0, 140) : "unknown",
       });
     }
   }

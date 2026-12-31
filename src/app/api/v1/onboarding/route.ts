@@ -62,6 +62,12 @@ export async function PUT(req: NextRequest) {
           ...(existingAddr.stripeConnectSplitConfig
             ? { stripeConnectSplitConfig: existingAddr.stripeConnectSplitConfig }
             : {}),
+          ...(existingAddr.whitelabelConfig ? { whitelabelConfig: existingAddr.whitelabelConfig } : {}),
+          ...(existingAddr.whatsappConfig ? { whatsappConfig: existingAddr.whatsappConfig } : {}),
+          ...(existingAddr.collectionAutomation
+            ? { collectionAutomation: existingAddr.collectionAutomation }
+            : {}),
+          ...(existingAddr.bankFeedConfig ? { bankFeedConfig: existingAddr.bankFeedConfig } : {}),
           ...parsed.address,
         }
       : ctx.organization.address ?? undefined;

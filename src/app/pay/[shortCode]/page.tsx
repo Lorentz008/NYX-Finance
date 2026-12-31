@@ -55,6 +55,12 @@ interface PublicLinkData {
     mode: string;
     hostedUrl: string | null;
   };
+  branding?: {
+    brandDisplayName: string;
+    primaryColorHex: string;
+    logoUrl: string | null;
+    receiptFooterNote: string | null;
+  } | null;
   receivingChannels?: {
     upiUri: string | null;
     upiVpa: string | null;
@@ -448,7 +454,33 @@ export default function PublicPaymentLinkPage() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#F7F8FA] px-4 py-12">
       <div className="mb-6 flex items-center gap-3">
-        <NyxLogo size="md" />
+        {link.branding?.logoUrl ? (
+          <div className="flex items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={link.branding.logoUrl}
+              alt={link.branding.brandDisplayName}
+              className="h-9 w-9 rounded-lg object-contain"
+            />
+            <span className="text-base font-bold text-[#172033]">
+              {link.branding.brandDisplayName}
+            </span>
+          </div>
+        ) : link.branding ? (
+          <div className="flex items-center gap-2.5">
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-xs font-bold text-white"
+              style={{ backgroundColor: link.branding.primaryColorHex }}
+            >
+              {link.branding.brandDisplayName.slice(0, 2).toUpperCase()}
+            </div>
+            <span className="text-base font-bold text-[#172033]">
+              {link.branding.brandDisplayName}
+            </span>
+          </div>
+        ) : (
+          <NyxLogo size="md" />
+        )}
       </div>
 
       <Card className="w-full max-w-lg shadow-nyx-md">
@@ -876,9 +908,19 @@ export default function PublicPaymentLinkPage() {
             </div>
           )}
 
-          <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-[#64748B]">
-            <Lock className="h-3.5 w-3.5 text-[#16A36A]" />
-            <span>Powered by NYX Checkout · Server-verified mock sandbox</span>
+          <div className="mt-5 flex flex-col items-center gap-1.5 text-center text-[11px] text-[#64748B]">
+            <div className="flex items-center gap-1.5">
+              <Lock className="h-3.5 w-3.5 text-[#16A36A]" />
+              <span>
+                {link.branding?.receiptFooterNote ||
+                  (link.isSimulated
+                    ? "Powered by NYX Checkout · Server-verified mock sandbox"
+                    : `Verified Checkout · ${link.organization.name}`)}
+              </span>
+            </div>
+            <a href="/portal" className="text-[11px] font-medium text-[#635BFF] hover:underline">
+              View All Invoices &amp; Download PDF Receipts in Portal →
+            </a>
           </div>
         </CardContent>
       </Card>

@@ -21,6 +21,7 @@ import type {
   NormalizedPaymentRecord,
   NormalizedPayoutRecord,
   ProviderCollectionAdapter,
+  SubmitDisputeEvidenceInput,
 } from "../base/types";
 
 const STRIPE_API = "https://api.stripe.com/v1";
@@ -548,6 +549,26 @@ export class StripeCollectionAdapter implements ProviderCollectionAdapter {
       signatureHeader,
       webhookSecret: this.webhookSecret,
     });
+  }
+
+  async submitDisputeEvidence(input: SubmitDisputeEvidenceInput) {
+    const params = new URLSearchParams();
+    params.set("evidence[uncategorized_text]", input.evidenceSummary.slice(0, 4000));
+    if (input.customerName) params.set("evidence[customer_name]", input.customerName);
+    if (input.customerEmail) params.set("evidence[customer_email_address]", input.customerEmail);
+    params.set("submit", "true");
+
+    const data = await this.requestForm<{ id: string; status: string }>(
+      `/disputes/${encodeURIComponent(input.providerDisputeId)}`,
+      "POST",
+      params
+    );
+
+    return {
+      submitted: true,
+      providerStatus: data.status || "under_review",
+      rawData: data as unknown as Record<string, unknown>,
+    };
   }
 
   async verifyCredentials() {

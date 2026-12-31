@@ -13,6 +13,8 @@ import { CsvImportPanel } from "@/components/dashboard/csv-import-panel";
 import { ReceivingBankCard } from "@/components/dashboard/receiving-bank-card";
 import { RazorpayRouteCard } from "@/components/dashboard/razorpay-route-card";
 import { StripeConnectSplitCard } from "@/components/dashboard/stripe-connect-card";
+import { WhatsAppBusinessCard } from "@/components/dashboard/whatsapp-business-card";
+import { BankFeedWebhookCard } from "@/components/dashboard/bank-feed-card";
 import {
   Dialog,
   DialogContent,
@@ -43,7 +45,7 @@ interface IntegrationsResponse {
 export default function IntegrationsPage() {
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
-  const [provider, setProvider] = useState<"RAZORPAY" | "STRIPE" | "CSV" | "MOCK">("RAZORPAY");
+  const [provider, setProvider] = useState<"RAZORPAY" | "STRIPE" | "PAYPAL" | "CSV" | "MOCK">("RAZORPAY");
   const [displayName, setDisplayName] = useState("");
   const [mode, setMode] = useState<"TEST" | "LIVE">("TEST");
   const [accountId, setAccountId] = useState("");
@@ -76,7 +78,9 @@ export default function IntegrationsPage() {
           mode,
           providerAccountId: accountId.trim(),
           verifyImmediately:
-            provider === "STRIPE" || provider === "RAZORPAY" ? verifyImmediately : false,
+            provider === "STRIPE" || provider === "RAZORPAY" || provider === "PAYPAL"
+              ? verifyImmediately
+              : false,
           credentials:
             provider === "CSV" || provider === "MOCK"
               ? undefined
@@ -328,6 +332,8 @@ export default function IntegrationsPage() {
 
       {/* Capability Catalog */}
       <ReceivingBankCard />
+      <WhatsAppBusinessCard />
+      <BankFeedWebhookCard />
       <RazorpayRouteCard />
       <StripeConnectSplitCard />
       <CsvImportPanel />
@@ -369,12 +375,13 @@ export default function IntegrationsPage() {
                   id="conn-provider"
                   value={provider}
                   onChange={(e) =>
-                    setProvider(e.target.value as "RAZORPAY" | "STRIPE" | "CSV" | "MOCK")
+                    setProvider(e.target.value as "RAZORPAY" | "STRIPE" | "PAYPAL" | "CSV" | "MOCK")
                   }
                   className="flex h-9 w-full rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] px-3 text-xs"
                 >
                   <option value="RAZORPAY">Razorpay</option>
                   <option value="STRIPE">Stripe</option>
+                  <option value="PAYPAL">PayPal Checkout</option>
                   <option value="CSV">CSV Imports</option>
                   <option value="MOCK">NYX Test Sandbox</option>
                 </select>
@@ -417,20 +424,32 @@ export default function IntegrationsPage() {
               <>
                 <div className="space-y-1.5">
                   <Label htmlFor="conn-key">
-                    {provider === "RAZORPAY" ? "Razorpay Key ID" : "Stripe Publishable / Key ID"}
+                    {provider === "RAZORPAY"
+                      ? "Razorpay Key ID"
+                      : provider === "PAYPAL"
+                        ? "PayPal Client ID"
+                        : "Stripe Publishable / Key ID"}
                   </Label>
                   <Input
                     id="conn-key"
                     value={apiKeyId}
                     onChange={(e) => setApiKeyId(e.target.value)}
-                    placeholder={provider === "RAZORPAY" ? "rzp_test_..." : "pk_test_..."}
+                    placeholder={
+                      provider === "RAZORPAY"
+                        ? "rzp_test_..."
+                        : provider === "PAYPAL"
+                          ? "A..."
+                          : "pk_test_..."
+                    }
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="conn-sec">
                     {provider === "RAZORPAY"
                       ? "Razorpay Key Secret"
-                      : "Stripe Restricted / Secret Key"}
+                      : provider === "PAYPAL"
+                        ? "PayPal Client Secret"
+                        : "Stripe Restricted / Secret Key"}
                   </Label>
                   <Input
                     id="conn-sec"
@@ -456,7 +475,7 @@ export default function IntegrationsPage() {
                     onChange={(e) => setVerifyImmediately(e.target.checked)}
                     className="h-3.5 w-3.5 rounded border-[#CBD5E1]"
                   />
-                  Verify credentials with {provider === "RAZORPAY" ? "Razorpay" : "Stripe"} before saving
+                  Verify credentials with {provider === "RAZORPAY" ? "Razorpay" : provider === "PAYPAL" ? "PayPal" : "Stripe"} before saving
                 </label>
               </>
             )}

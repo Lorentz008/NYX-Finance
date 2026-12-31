@@ -218,6 +218,13 @@ export interface CreateConnectTransferInput {
   notes?: Record<string, string>;
 }
 
+export interface SubmitDisputeEvidenceInput {
+  providerDisputeId: string;
+  evidenceSummary: string;
+  customerName?: string;
+  customerEmail?: string;
+}
+
 export interface ProviderCollectionAdapter {
   readonly providerName: string;
   readonly isSimulated: boolean;
@@ -255,6 +262,11 @@ export interface ProviderCollectionAdapter {
   createConnectTransfer?(input: CreateConnectTransferInput): Promise<{
     transferId: string;
     status: string;
+    rawData: Record<string, unknown>;
+  }>;
+  submitDisputeEvidence?(input: SubmitDisputeEvidenceInput): Promise<{
+    submitted: boolean;
+    providerStatus: string;
     rawData: Record<string, unknown>;
   }>;
   fetchPayments(cursor?: string | null): Promise<FetchPaymentsResult>;

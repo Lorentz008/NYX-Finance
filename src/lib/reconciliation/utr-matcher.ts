@@ -42,7 +42,17 @@ async function allocateMatchInTransaction(params: {
     `;
     const link = await tx.paymentLink.findUnique({ where: { id: params.paymentLinkId } });
     if (link && link.status !== "CANCELLED" && link.status !== "EXPIRED") {
-      targetInvoiceId = targetInvoiceId || link.invoiceId;
+      if (!targetInvoiceId) {
+        targetInvoiceId =
+          link.invoiceId ||
+          (
+            await tx.invoice.findFirst({
+              where: { organizationId, paymentLinkId: link.id },
+              select: { id: true },
+            })
+          )?.id ||
+          null;
+      }
       const applied = Math.min(amountMinor, Math.max(0, link.amountMinor - link.amountPaidMinor));
       if (applied > 0) {
         const nextPaid = link.amountPaidMinor + applied;

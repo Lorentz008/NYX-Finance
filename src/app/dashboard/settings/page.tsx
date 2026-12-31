@@ -12,6 +12,7 @@ import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ReceivingBankCard } from "@/components/dashboard/receiving-bank-card";
+import { WhitelabelBrandingCard } from "@/components/dashboard/whitelabel-branding-card";
 
 interface OrgProfileResponse {
   organization: {
@@ -277,6 +278,7 @@ export default function SettingsPage() {
       />
 
       <ReceivingBankCard />
+      <WhitelabelBrandingCard />
 
       {capData && capData.environmentValid === false && (capData.environmentIssues?.length ?? 0) > 0 && (
         <Card>

@@ -20,6 +20,7 @@ import type {
   NormalizedPaymentRecord,
   NormalizedPayoutRecord,
   ProviderCollectionAdapter,
+  SubmitDisputeEvidenceInput,
 } from "../base/types";
 
 const RAZORPAY_API = "https://api.razorpay.com/v1";
@@ -515,6 +516,24 @@ export class RazorpayCollectionAdapter implements ProviderCollectionAdapter {
     const expBuf = Buffer.from(expected, "utf8");
     if (sigBuf.length !== expBuf.length) return false;
     return crypto.timingSafeEqual(sigBuf, expBuf);
+  }
+
+  async submitDisputeEvidence(input: SubmitDisputeEvidenceInput) {
+    const data = await this.request<{ id: string; status: string }>(
+      `/disputes/${encodeURIComponent(input.providerDisputeId)}/contest`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          summary: input.evidenceSummary.slice(0, 2000),
+          action: "submit",
+        }),
+      }
+    );
+    return {
+      submitted: true,
+      providerStatus: data.status || "under_review",
+      rawData: data as unknown as Record<string, unknown>,
+    };
   }
 
   async verifyCredentials() {

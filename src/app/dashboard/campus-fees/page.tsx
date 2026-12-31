@@ -18,6 +18,7 @@ import {
   Search,
   Send,
   FileSpreadsheet,
+  Sliders,
 } from "lucide-react";
 import {
   formatMoney,
@@ -138,6 +139,87 @@ export default function CampusFeesPage() {
   const [submitting, setSubmitting] = useState(false);
   const [remindingId, setRemindingId] = useState<string | null>(null);
   const [bulkReminding, setBulkReminding] = useState(false);
+
+  // Automation rules state
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [autoRemindEnabled, setAutoRemindEnabled] = useState(false);
+  const [remindDaysBeforeDue, setRemindDaysBeforeDue] = useState("3");
+  const [remindOnOverdue, setRemindOnOverdue] = useState(true);
+  const [autoLateFeeEnabled, setAutoLateFeeEnabled] = useState(false);
+  const [lateFeeDailyMajor, setLateFeeDailyMajor] = useState("100");
+  const [lateFeeCapMajor, setLateFeeCapMajor] = useState("5000");
+  const [autoBusy, setAutoBusy] = useState(false);
+
+  useQuery({
+    queryKey: ["campus-automation"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/campus-fees/automation");
+      if (!res.ok) return null;
+      const json = await res.json();
+      const c = json.config;
+      if (c) {
+        setAutoRemindEnabled(Boolean(c.autoRemindEnabled));
+        setRemindDaysBeforeDue(String(c.remindDaysBeforeDue ?? 3));
+        setRemindOnOverdue(c.remindOnOverdue !== false);
+        setAutoLateFeeEnabled(Boolean(c.autoLateFeeEnabled));
+        setLateFeeDailyMajor(String((c.lateFeeDailyMinor || 0) / 100));
+        setLateFeeCapMajor(String((c.lateFeeCapMinor || 0) / 100));
+      }
+      return json;
+    },
+  });
+
+  async function handleSaveAutomation(e: React.FormEvent) {
+    e.preventDefault();
+    setAutoBusy(true);
+    try {
+      const dailyMinor = lateFeeDailyMajor.trim()
+        ? parseMajorToMinor(lateFeeDailyMajor, currency, { allowZero: true })
+        : 0;
+      const capMinor = lateFeeCapMajor.trim()
+        ? parseMajorToMinor(lateFeeCapMajor, currency, { allowZero: true })
+        : 0;
+
+      const res = await fetch("/api/v1/campus-fees/automation", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          autoRemindEnabled,
+          remindDaysBeforeDue: Number.parseInt(remindDaysBeforeDue, 10) || 3,
+          remindOnOverdue,
+          autoLateFeeEnabled,
+          lateFeeDailyMinor: dailyMinor,
+          lateFeeCapMinor: capMinor,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Failed to save automation rules");
+      toast.success("Scheduled reminder & late-fee rules saved");
+      setAutoOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ["campus-automation"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save rules");
+    } finally {
+      setAutoBusy(false);
+    }
+  }
+
+  async function handleRunAutomationNow() {
+    setAutoBusy(true);
+    try {
+      const res = await fetch("/api/v1/campus-fees/automation/run", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Failed to run automation");
+      toast.success(
+        `Scanned ${json.scannedInvoices} invoices: applied ${json.lateFeesAppliedCount} late fee(s), sent ${json.remindersSentCount} email & ${json.whatsappDeliveredCount} WhatsApp notice(s).`
+      );
+      await queryClient.invalidateQueries({ queryKey: ["campus-fees"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Automation execution failed");
+    } finally {
+      setAutoBusy(false);
+    }
+  }
 
   const { data, isLoading } = useQuery<CampusFeesResponse>({
     queryKey: ["campus-fees", campaignFilter, statusFilter, search],
@@ -329,6 +411,20 @@ export default function CampusFeesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/portal"
+            target="_blank"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#172033] hover:bg-[#F8FAFC]"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Student Portal
+          </Link>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setAutoOpen(true)}
+          >
+            <Sliders className="mr-1.5 h-3.5 w-3.5" /> Auto-Remind &amp; Late Fees
+          </Button>
           <a
             href={`/api/v1/campus-fees/export?campaignId=${encodeURIComponent(campaignFilter)}`}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#172033] hover:bg-[#F8FAFC]"
@@ -875,6 +971,101 @@ export default function CampusFeesPage() {
               <Button type="submit" disabled={submitting}>
                 {submitting ? "Generating Fee Links..." : "Roll Out Fees"}
               </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Automated Reminders & Late Fee Rules Modal */}
+      <Dialog open={autoOpen} onOpenChange={setAutoOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Automated Reminders &amp; Late Fee Accrual</DialogTitle>
+            <DialogDescription>
+              Daily cron sends T-N/overdue Email + WhatsApp reminders and accrues capped daily late-payment fines deterministically.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveAutomation} className="space-y-4">
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#172033]">
+              <input
+                type="checkbox"
+                checked={autoRemindEnabled}
+                onChange={(e) => setAutoRemindEnabled(e.target.checked)}
+                className="h-4 w-4 rounded border-[#CBD5E1]"
+              />
+              Enable scheduled Email &amp; WhatsApp Cloud API reminders
+            </label>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label>Days Before Due Date to Remind (T-N)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={remindDaysBeforeDue}
+                  onChange={(e) => setRemindDaysBeforeDue(e.target.value)}
+                />
+              </div>
+              <div className="flex items-end pb-2">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[#172033]">
+                  <input
+                    type="checkbox"
+                    checked={remindOnOverdue}
+                    onChange={(e) => setRemindOnOverdue(e.target.checked)}
+                    className="h-4 w-4 rounded border-[#CBD5E1]"
+                  />
+                  Send overdue notice after due date
+                </label>
+              </div>
+            </div>
+
+            <div className="border-t border-[#E5E7EB] pt-3">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#172033]">
+                <input
+                  type="checkbox"
+                  checked={autoLateFeeEnabled}
+                  onChange={(e) => setAutoLateFeeEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#CBD5E1]"
+                />
+                Automatically add daily Late Payment Fine after due date
+              </label>
+
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label>Daily Fine ({currency})</Label>
+                  <Input
+                    value={lateFeeDailyMajor}
+                    onChange={(e) => setLateFeeDailyMajor(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label>Max Fine Cap Per Invoice ({currency})</Label>
+                  <Input
+                    value={lateFeeCapMajor}
+                    onChange={(e) => setLateFeeCapMajor(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-between gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={autoBusy}
+                onClick={handleRunAutomationNow}
+              >
+                Run Rules Now
+              </Button>
+              <div className="flex gap-2">
+                <Button type="button" variant="secondary" onClick={() => setAutoOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={autoBusy}>
+                  {autoBusy ? "Saving..." : "Save Automation"}
+                </Button>
+              </div>
             </div>
           </form>
         </DialogContent>

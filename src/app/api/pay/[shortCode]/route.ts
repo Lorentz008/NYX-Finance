@@ -9,6 +9,7 @@ import {
   buildUpiPaymentUri,
   extractReceivingProfileFromAddress,
 } from "@/lib/payments/upi-and-bank";
+import { extractWhitelabelConfigFromAddress } from "@/lib/branding/whitelabel";
 import { decryptJson } from "@/lib/security/encryption";
 import type { DecryptedProviderCredentials } from "@/lib/integrations/base/types";
 
@@ -83,6 +84,7 @@ export async function GET(
     });
 
     const profile = extractReceivingProfileFromAddress(link.organization.address);
+    const branding = extractWhitelabelConfigFromAddress(link.organization.address);
     const remainingMinor = Math.max(0, link.amountMinor - link.amountPaidMinor);
     const canShowUpi =
       profile.upiEnabled &&
@@ -174,7 +176,18 @@ export async function GET(
     return NextResponse.json({
       paymentLink: {
         ...safeLink,
-        organization: safeOrg,
+        organization: {
+          ...safeOrg,
+          name: branding.enabled && branding.brandDisplayName ? branding.brandDisplayName : safeOrg.name,
+        },
+        branding: branding.enabled
+          ? {
+              brandDisplayName: branding.brandDisplayName || safeOrg.name,
+              primaryColorHex: branding.primaryColorHex,
+              logoUrl: branding.logoUrl,
+              receiptFooterNote: branding.receiptFooterNote,
+            }
+          : null,
         status,
         invoiceSummary,
         razorpayCheckout: {
