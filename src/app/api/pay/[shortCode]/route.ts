@@ -40,6 +40,9 @@ export async function GET(
         organization: {
           select: { name: true, supportEmail: true, mode: true, isDemo: true, address: true },
         },
+        providerConnection: {
+          select: { id: true, provider: true, mode: true, connectionStatus: true },
+        },
         payments: {
           select: { id: true, amountMinor: true, status: true, method: true, createdAt: true },
           orderBy: { createdAt: "desc" },
@@ -91,7 +94,15 @@ export async function GET(
       : null;
 
     const { address: _omitAddress, ...safeOrg } = link.organization;
+    const { providerConnection: conn, ...safeLink } = link;
     void _omitAddress;
+
+    const razorpayCheckoutAvailable = Boolean(
+      conn &&
+        conn.provider === "RAZORPAY" &&
+        conn.connectionStatus !== "DISCONNECTED" &&
+        remainingMinor > 0
+    );
 
     let invoiceSummary: {
       invoiceNumber: string;
@@ -137,10 +148,14 @@ export async function GET(
 
     return NextResponse.json({
       paymentLink: {
-        ...link,
+        ...safeLink,
         organization: safeOrg,
         status,
         invoiceSummary,
+        razorpayCheckout: {
+          available: razorpayCheckoutAvailable,
+          mode: conn?.mode ?? link.mode,
+        },
         receivingChannels: {
           upiUri,
           upiVpa: canShowUpi ? profile.upiVpa : null,

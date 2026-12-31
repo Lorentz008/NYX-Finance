@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
+import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
 import { createOrderAndPayment } from "@/lib/payment-engine/service";
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchWebhookEvent } from "@/lib/payment-engine/webhooks";
@@ -65,6 +66,20 @@ export async function PATCH(
     }
 
     if (action === "cancel") {
+      if (
+        sub.provider === "razorpay" &&
+        sub.providerConnectionId &&
+        sub.providerSubscriptionId
+      ) {
+        const { adapter } = await loadTenantConnectionAdapter(
+          ctx.organization.id,
+          sub.providerConnectionId
+        );
+        if (adapter.cancelSubscription) {
+          await adapter.cancelSubscription(sub.providerSubscriptionId);
+        }
+      }
+
       const updated = await prisma.subscription.update({
         where: { id },
         data: {

@@ -52,6 +52,15 @@ interface RazorpayTenantPayload {
         created_at?: number;
       };
     };
+    subscription?: {
+      entity?: {
+        id: string;
+        status?: string;
+        current_start?: number;
+        current_end?: number;
+        charge_at?: number;
+      };
+    };
   };
 }
 
@@ -167,6 +176,40 @@ export async function POST(
   const linkEntity = parsed.payload?.payment_link?.entity;
   const qrEntity = parsed.payload?.qr_code?.entity;
   const refund = parsed.payload?.refund?.entity;
+  const subEntity = parsed.payload?.subscription?.entity;
+
+  if (subEntity?.id) {
+    const existingSub = await prisma.subscription.findFirst({
+      where: {
+        organizationId: connection.organizationId,
+        providerSubscriptionId: subEntity.id,
+      },
+    });
+    if (existingSub) {
+      const nextStatus =
+        parsed.event === "subscription.cancelled" || subEntity.status === "cancelled"
+          ? "CANCELLED"
+          : parsed.event === "subscription.halted" || subEntity.status === "halted"
+            ? "PAST_DUE"
+            : parsed.event === "subscription.completed" || subEntity.status === "completed"
+              ? "COMPLETED"
+              : "ACTIVE";
+
+      await prisma.subscription.update({
+        where: { id: existingSub.id },
+        data: {
+          status: nextStatus,
+          ...(subEntity.current_start
+            ? { currentPeriodStart: new Date(subEntity.current_start * 1000) }
+            : {}),
+          ...(subEntity.current_end
+            ? { currentPeriodEnd: new Date(subEntity.current_end * 1000) }
+            : {}),
+          ...(subEntity.charge_at ? { nextBillingAt: new Date(subEntity.charge_at * 1000) } : {}),
+        },
+      });
+    }
+  }
 
   if (pay?.id && pay.amount) {
     let matchedLinkId: string | null = null;

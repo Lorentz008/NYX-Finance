@@ -113,6 +113,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
 
     await page.goto("/dashboard/integrations");
     await expect(page.getByText(/Direct Receiving Bank & Real UPI Setup/i)).toBeVisible();
+    await expect(page.getByText(/Razorpay Route Marketplace Splits/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /connect with stripe/i })).toBeVisible();
     await expect(page.getByText(/Auto-Mapped Provider & Bank Presets/i)).toBeVisible();
     await page.getByRole("button", { name: /PayPal Activity Export/i }).click();
@@ -121,6 +122,9 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await page.goto("/dashboard/campus-fees");
     await expect(page.getByText(/Campus & Batch Fee Collection/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /Roll Out Student Fees/i })).toBeVisible();
+
+    await page.goto("/dashboard/reconciliation");
+    await expect(page.getByRole("button", { name: /Match Bank UTRs/i })).toBeVisible();
 
     await page.goto("/dashboard/reports");
     await expect(page.getByText("QuickBooks Online Import")).toBeVisible();

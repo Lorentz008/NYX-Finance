@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
-import { CheckCircle2, Copy, FlaskConical, Landmark, Lock, QrCode, Smartphone, XCircle } from "lucide-react";
+import { CheckCircle2, Copy, CreditCard, FlaskConical, Landmark, Lock, QrCode, Smartphone, XCircle } from "lucide-react";
 import { NyxLogo } from "@/components/brand/nyx-logo";
 import { QrCodeVisual } from "@/components/ui/qr-code-visual";
 import { Card, CardContent } from "@/components/ui/card";
@@ -45,6 +45,10 @@ interface PublicLinkData {
     campaignTitle: string | null;
     items: Array<{ description: string; lineTotalMinor: number }>;
   } | null;
+  razorpayCheckout?: {
+    available: boolean;
+    mode: string;
+  };
   receivingChannels?: {
     upiUri: string | null;
     upiVpa: string | null;
@@ -77,7 +81,13 @@ export default function PublicPaymentLinkPage() {
   const [partialMajor, setPartialMajor] = useState("");
   const [outcome, setOutcome] = useState<"captured" | "failed">("captured");
   const [submitting, setSubmitting] = useState(false);
-  const [receipt, setReceipt] = useState<{ id: string; status: string; amountMinor: number } | null>(null);
+  const [razorpayBusy, setRazorpayBusy] = useState(false);
+  const [receipt, setReceipt] = useState<{
+    id: string;
+    status: string;
+    amountMinor: number;
+    verified?: boolean;
+  } | null>(null);
   const [utrReference, setUtrReference] = useState("");
   const [utrMethod, setUtrMethod] = useState<"UPI" | "BANK_TRANSFER">("UPI");
   const [utrSubmitting, setUtrSubmitting] = useState(false);
@@ -168,6 +178,105 @@ export default function PublicPaymentLinkPage() {
       toast.error(err instanceof Error ? err.message : "Failed to submit reference");
     } finally {
       setUtrSubmitting(false);
+    }
+  }
+
+  function loadRazorpayScript(): Promise<boolean> {
+    if (typeof window === "undefined") return Promise.resolve(false);
+    const w = window as unknown as { Razorpay?: unknown };
+    if (w.Razorpay) return Promise.resolve(true);
+
+    return new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  }
+
+  async function handleRazorpayCheckout() {
+    if (!link) return;
+    setRazorpayBusy(true);
+    try {
+      const loaded = await loadRazorpayScript();
+      if (!loaded) {
+        throw new Error("Could not load Razorpay Checkout SDK. Check network/ad-blocker.");
+      }
+
+      const amountMinor = link.allowPartial
+        ? parseMajorToMinor(partialMajor, link.currency)
+        : undefined;
+
+      const orderRes = await fetch(`/api/pay/${shortCode}/razorpay-order`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amountMinor,
+          customerName: customerName.trim() || undefined,
+          customerEmail: customerEmail.trim() || undefined,
+        }),
+      });
+      const orderJson = await orderRes.json();
+      if (!orderRes.ok) {
+        throw new Error(orderJson?.error?.message || "Failed to initialize Razorpay order.");
+      }
+
+      type RzpInstance = { open: () => void };
+      type RzpCtor = new (opts: Record<string, unknown>) => RzpInstance;
+      const w = window as unknown as { Razorpay?: RzpCtor };
+      if (!w.Razorpay) {
+        throw new Error("Razorpay Checkout global unavailable.");
+      }
+
+      const rzp = new w.Razorpay({
+        key: orderJson.keyId,
+        amount: orderJson.amountMinor,
+        currency: orderJson.currency,
+        name: orderJson.businessName,
+        description: orderJson.description,
+        order_id: orderJson.razorpayOrderId,
+        prefill: orderJson.prefill,
+        theme: { color: "#635BFF" },
+        modal: {
+          ondismiss: () => setRazorpayBusy(false),
+        },
+        handler: async (response: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          try {
+            const verifyRes = await fetch(`/api/pay/${shortCode}/razorpay-verify`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              }),
+            });
+            const verifyJson = await verifyRes.json();
+            if (!verifyRes.ok) {
+              throw new Error(
+                verifyJson?.error?.message || "Signature verification failed."
+              );
+            }
+            setReceipt({ ...verifyJson.payment, verified: true });
+            setLink((prev) => (prev ? { ...prev, ...verifyJson.paymentLink } : prev));
+            toast.success("Payment verified via Razorpay");
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Payment verification failed");
+          } finally {
+            setRazorpayBusy(false);
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to launch Razorpay checkout");
+      setRazorpayBusy(false);
     }
   }
 
@@ -292,9 +401,11 @@ export default function PublicPaymentLinkPage() {
               )}
               <div>
                 <div className="font-semibold text-[#172033]">
-                  {receipt.status === "CAPTURED"
-                    ? "Simulated Payment Succeeded"
-                    : "Simulated Payment Failed"}
+                  {receipt.verified
+                    ? "Verified Razorpay Payment Captured"
+                    : receipt.status === "CAPTURED"
+                      ? "Simulated Payment Succeeded"
+                      : "Simulated Payment Failed"}
                 </div>
                 <div className="mt-0.5 font-mono text-[11px] text-[#64748B]">
                   ID: {receipt.id} · {formatMoney(receipt.amountMinor, link.currency)}
@@ -305,6 +416,51 @@ export default function PublicPaymentLinkPage() {
 
           {payable ? (
             <div className="mt-5 space-y-5">
+              {/* Live Razorpay Checkout.js Modal (Cards / UPI / NetBanking / Wallets) */}
+              {link.razorpayCheckout?.available && (
+                <div className="space-y-3 rounded-xl border border-[#635BFF]/30 bg-[#EEF2FF]/60 p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-[#172033]">
+                      Pay Instantly Online (Cards · UPI · NetBanking · Wallets)
+                    </div>
+                    <span className="rounded bg-[#635BFF] px-2 py-0.5 text-[10px] font-semibold text-white">
+                      Razorpay {link.razorpayCheckout.mode}
+                    </span>
+                  </div>
+                  {link.allowPartial && (
+                    <div>
+                      <Label>Pay Amount ({link.currency})</Label>
+                      <Input
+                        value={partialMajor}
+                        onChange={(e) => setPartialMajor(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    className="w-full"
+                    disabled={razorpayBusy}
+                    onClick={handleRazorpayCheckout}
+                  >
+                    <CreditCard className="mr-1.5 h-4 w-4" />
+                    {razorpayBusy
+                      ? "Opening Razorpay Checkout..."
+                      : `Pay ${formatMoney(
+                          link.allowPartial
+                            ? (() => {
+                                try {
+                                  return parseMajorToMinor(partialMajor, link.currency);
+                                } catch {
+                                  return remainingMinor;
+                                }
+                              })()
+                            : remainingMinor,
+                          link.currency
+                        )} with Razorpay`}
+                  </Button>
+                </div>
+              )}
+
               {/* Real Direct UPI & Bank Transfer Channels (if configured by merchant) */}
               {(link.receivingChannels?.upiUri || link.receivingChannels?.bankTransfer) && (
                 <div className="space-y-4 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4">

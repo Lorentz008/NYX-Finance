@@ -10,6 +10,10 @@ import { prisma } from "@/lib/prisma";
 import { sha256Hex } from "@/lib/crypto";
 import { HttpError } from "@/lib/rbac";
 import { upsertExternalTransaction } from "@/lib/payments/unified-sync";
+import {
+  autoMatchBankCsvUtrs,
+  confirmCustomerUtrFromBankCredit,
+} from "@/lib/reconciliation/utr-matcher";
 import { parseCsvText, suggestColumnMapping } from "./parser";
 
 const MAX_CSV_BYTES = 5 * 1024 * 1024;
@@ -316,24 +320,37 @@ export async function executeCsvImport(params: {
             OR: [{ externalPayoutId: bankRef }, { bankReference: bankRef }],
           },
         });
-        if (!candidate) {
-          throw new Error(
-            `No matching provider payout found for bank ref '${bankRef}' (${currency} ${amountStr}).`
-          );
+        if (candidate) {
+          if (candidate.settlementStage === "BANK_VERIFIED") {
+            duplicateRows += 1;
+            continue;
+          }
+          await prisma.externalPayout.update({
+            where: { id: candidate.id },
+            data: {
+              settlementStage: "BANK_VERIFIED",
+              bankVerifiedAt: parsedDate,
+              bankReference: bankRef,
+            },
+          });
+          successfulRows += 1;
+        } else {
+          const remark = getField(row, mapping, "description");
+          const utrRes = await confirmCustomerUtrFromBankCredit({
+            organizationId: params.organizationId,
+            bankRef,
+            creditedMinor,
+            currency,
+            bankDate: parsedDate,
+            remark,
+          });
+          if (!utrRes.matched) {
+            throw new Error(
+              `No matching payout, pending UTR, or active fee reference found for bank ref '${bankRef}' (${currency} ${amountStr}).`
+            );
+          }
+          successfulRows += 1;
         }
-        if (candidate.settlementStage === "BANK_VERIFIED") {
-          duplicateRows += 1;
-          continue;
-        }
-        await prisma.externalPayout.update({
-          where: { id: candidate.id },
-          data: {
-            settlementStage: "BANK_VERIFIED",
-            bankVerifiedAt: parsedDate,
-            bankReference: bankRef,
-          },
-        });
-        successfulRows += 1;
       } else if (params.importDomain === "EXPENSES") {
         const vendor = getField(row, mapping, "vendor");
         if (!vendor) throw new Error("Vendor is required.");
@@ -387,8 +404,17 @@ export async function executeCsvImport(params: {
     },
   });
 
+  let utrMatchSummary = null;
+  if (params.importDomain === "TRANSACTIONS" && successfulRows > 0) {
+    utrMatchSummary = await autoMatchBankCsvUtrs({
+      organizationId: params.organizationId,
+      triggeredById: params.uploadedById,
+    }).catch(() => null);
+  }
+
   return {
     importedFile: updatedFile,
     errors: errors.slice(0, 100),
+    utrMatchSummary,
   };
 }

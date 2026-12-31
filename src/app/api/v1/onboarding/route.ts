@@ -58,6 +58,7 @@ export async function PUT(req: NextRequest) {
     const mergedAddress = parsed.address
       ? {
           ...(existingAddr.receivingProfile ? { receivingProfile: existingAddr.receivingProfile } : {}),
+          ...(existingAddr.routeSplitConfig ? { routeSplitConfig: existingAddr.routeSplitConfig } : {}),
           ...parsed.address,
         }
       : ctx.organization.address ?? undefined;

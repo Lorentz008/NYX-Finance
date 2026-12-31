@@ -76,6 +76,13 @@ export interface CreateCheckoutInput {
   customerEmail?: string;
   successUrl: string;
   cancelUrl: string;
+  transfers?: Array<{
+    account: string;
+    amount: number;
+    currency: string;
+    on_hold?: boolean;
+    notes?: Record<string, string>;
+  }>;
 }
 
 export interface CreateCheckoutResult {
@@ -159,6 +166,33 @@ export interface VerifyCredentialsResult {
   error?: string;
 }
 
+export interface CreateProviderPlanInput {
+  name: string;
+  description?: string;
+  amountMinor: number;
+  currency: string;
+  interval: "MONTHLY" | "QUARTERLY" | "ANNUAL";
+}
+
+export interface CreateProviderSubscriptionInput {
+  providerPlanId: string;
+  totalCount?: number;
+  trialDays?: number;
+  customerName?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  notes?: Record<string, string>;
+}
+
+export interface CreateRouteTransferInput {
+  providerPaymentId: string;
+  linkedAccountId: string;
+  amountMinor: number;
+  currency: string;
+  onHold?: boolean;
+  notes?: Record<string, string>;
+}
+
 export interface ProviderCollectionAdapter {
   readonly providerName: string;
   readonly isSimulated: boolean;
@@ -171,6 +205,22 @@ export interface ProviderCollectionAdapter {
   cancelPaymentLink(providerLinkId: string): Promise<{ cancelled: boolean }>;
   createCheckoutSession(input: CreateCheckoutInput): Promise<CreateCheckoutResult>;
   createRefund(input: CreateCollectionRefundInput): Promise<CreateCollectionRefundResult>;
+  createPlan?(input: CreateProviderPlanInput): Promise<{
+    providerPlanId: string;
+    rawData: Record<string, unknown>;
+  }>;
+  createSubscription?(input: CreateProviderSubscriptionInput): Promise<{
+    providerSubscriptionId: string;
+    shortUrl?: string;
+    status: string;
+    rawData: Record<string, unknown>;
+  }>;
+  cancelSubscription?(providerSubscriptionId: string): Promise<{ cancelled: boolean }>;
+  createRouteTransfer?(input: CreateRouteTransferInput): Promise<{
+    transferId: string;
+    status: string;
+    rawData: Record<string, unknown>;
+  }>;
   fetchPayments(cursor?: string | null): Promise<FetchPaymentsResult>;
   fetchPayouts(cursor?: string | null): Promise<FetchPayoutsResult>;
   verifyPayment(providerPaymentId: string): Promise<{

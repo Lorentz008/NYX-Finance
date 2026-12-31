@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { HttpError, requireTenantContext } from "@/lib/rbac";
 import { handleApiError } from "@/lib/api-utils";
 import { enforceRateLimitPolicy, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { loadTenantConnectionAdapter } from "@/lib/integrations/registry";
 import { createOrderAndPayment } from "@/lib/payment-engine/service";
 import { recordAuditLog } from "@/lib/audit";
 
@@ -15,6 +16,7 @@ const createSubSchema = z.object({
     .enum(["UPI", "CARD_CREDIT", "CARD_DEBIT", "NET_BANKING", "WALLET", "INTERNATIONAL"])
     .optional()
     .default("CARD_CREDIT"),
+  totalCount: z.number().int().min(1).max(360).optional().default(120),
 });
 
 function addInterval(from: Date, interval: string): Date {
@@ -73,6 +75,75 @@ export async function POST(req: NextRequest) {
     const periodEnd = isTrial
       ? new Date(now.getTime() + plan.trialDays * 86_400_000)
       : addInterval(now, plan.interval);
+
+    // Real Razorpay Subscriptions / UPI AutoPay path when plan is backed by a connected Razorpay account
+    if (plan.provider === "razorpay" && plan.providerConnectionId && plan.providerPlanId) {
+      const { connection, adapter } = await loadTenantConnectionAdapter(
+        ctx.organization.id,
+        plan.providerConnectionId
+      );
+      if (!adapter.createSubscription) {
+        throw new HttpError(
+          400,
+          "PROVIDER_SUBSCRIPTION_UNSUPPORTED",
+          "Connected provider does not support subscriptions."
+        );
+      }
+
+      const remoteSub = await adapter.createSubscription({
+        providerPlanId: plan.providerPlanId,
+        totalCount: parsed.totalCount,
+        trialDays: plan.trialDays,
+        customerName: customer.name,
+        customerEmail: customer.email,
+        customerPhone: customer.phone || undefined,
+        notes: {
+          nyx_org_id: ctx.organization.id,
+          nyx_customer_id: customer.id,
+        },
+      });
+
+      const subscription = await prisma.subscription.create({
+        data: {
+          organizationId: ctx.organization.id,
+          planId: plan.id,
+          customerId: customer.id,
+          providerConnectionId: connection.id,
+          provider: "razorpay",
+          providerSubscriptionId: remoteSub.providerSubscriptionId,
+          mode: connection.mode,
+          status: isTrial ? "TRIALING" : "ACTIVE",
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+          nextBillingAt: periodEnd,
+          isSimulated: connection.mode === "TEST",
+          mandateType:
+            parsed.method === "UPI" ? "RAZORPAY_UPI_AUTOPAY" : "RAZORPAY_MANDATE",
+        },
+        include: { plan: true, customer: true },
+      });
+
+      await recordAuditLog({
+        organizationId: ctx.organization.id,
+        actorId: ctx.userId,
+        actorEmail: ctx.userEmail,
+        action: "subscription.razorpay_created",
+        resourceType: "Subscription",
+        resourceId: subscription.id,
+        metadata: {
+          providerSubscriptionId: remoteSub.providerSubscriptionId,
+          mandateType: subscription.mandateType,
+        },
+      });
+
+      return NextResponse.json(
+        {
+          subscription,
+          mandateUrl: remoteSub.shortUrl || null,
+        },
+        { status: 201 }
+      );
+    }
 
     const subscription = await prisma.subscription.create({
       data: {

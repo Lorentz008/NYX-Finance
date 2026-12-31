@@ -30,6 +30,8 @@ interface PlanRow {
   currency: string;
   interval: string;
   trialDays: number;
+  provider?: string;
+  providerPlanId?: string | null;
   _count: { subscriptions: number };
 }
 
@@ -54,10 +56,23 @@ export default function SubscriptionsPage() {
   const [planAmt, setPlanAmt] = useState("4999.00");
   const [planInterval, setPlanInterval] = useState("MONTHLY");
   const [planTrial, setPlanTrial] = useState("0");
+  const [planConnectionId, setPlanConnectionId] = useState("");
 
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [selectedCustId, setSelectedCustId] = useState("");
+  const [subMethod, setSubMethod] = useState("UPI");
+  const [mandateUrl, setMandateUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const { data: integrationsData } = useQuery<{
+    connections: Array<{ id: string; provider: string; displayName: string; mode: string; connectionStatus: string }>;
+  }>({
+    queryKey: ["integrations-mini-subs"],
+    queryFn: async () => (await fetch("/api/v1/integrations")).json(),
+  });
+  const razorpayConns = (integrationsData?.connections ?? []).filter(
+    (c) => c.provider === "RAZORPAY" && c.connectionStatus !== "DISCONNECTED"
+  );
 
   const { data: plansData } = useQuery<{ plans: PlanRow[] }>({
     queryKey: ["sub-plans"],
@@ -90,15 +105,22 @@ export default function SubscriptionsPage() {
           amountMinor: parseMajorToMinor(planAmt),
           interval: planInterval,
           trialDays: Number.parseInt(planTrial, 10) || 0,
+          providerConnectionId: planConnectionId || undefined,
         }),
       });
-      if (!res.ok) throw new Error("Failed to create plan");
-      toast.success("Subscription plan created");
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Failed to create plan");
+      toast.success(
+        planConnectionId
+          ? "Razorpay Subscription Plan synced"
+          : "Subscription plan created"
+      );
       setPlanModal(false);
       setPlanName("");
+      setPlanConnectionId("");
       queryClient.invalidateQueries({ queryKey: ["sub-plans"] });
-    } catch {
-      toast.error("Error creating plan");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Error creating plan");
     } finally {
       setBusy(false);
     }
@@ -114,11 +136,17 @@ export default function SubscriptionsPage() {
         body: JSON.stringify({
           planId: selectedPlanId || plans[0]?.id,
           customerId: selectedCustId || customers[0]?.id,
+          method: subMethod,
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error?.message || "Failed to create subscription");
-      toast.success("Simulated subscription activated");
+      if (json.mandateUrl) {
+        setMandateUrl(json.mandateUrl);
+        toast.success("Razorpay mandate link created — share URL with customer to authorize AutoPay");
+      } else {
+        toast.success("Subscription activated");
+      }
       setSubModal(false);
       queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
       queryClient.invalidateQueries({ queryKey: ["sub-plans"] });
@@ -201,11 +229,47 @@ export default function SubscriptionsPage() {
       </div>
 
       {/* Plans Grid */}
+      {mandateUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#16A36A]/30 bg-[#ECFDF5] p-3 text-xs text-[#166534]">
+          <div>
+            <strong>Razorpay AutoPay / Mandate Link Ready:</strong>{" "}
+            <span className="font-mono text-[11px] underline">{mandateUrl}</span>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                void navigator.clipboard.writeText(mandateUrl);
+                toast.success("Copied mandate link");
+              }}
+            >
+              Copy Link
+            </Button>
+            <a
+              href={mandateUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-8 items-center rounded-md bg-[#16A36A] px-3 text-xs font-semibold text-white"
+            >
+              Open Mandate Page
+            </a>
+          </div>
+        </div>
+      )}
+
       <div className="grid gap-4 md:grid-cols-3">
         {plans.map((p) => (
           <Card key={p.id}>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm">{p.name}</CardTitle>
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-sm">{p.name}</CardTitle>
+                {p.provider === "razorpay" && (
+                  <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#4F46E5]">
+                    Razorpay AutoPay
+                  </span>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="text-xs">
               <div className="nyx-num text-lg font-semibold text-[#172033]">
@@ -318,6 +382,19 @@ export default function SubscriptionsPage() {
               <Label>Plan Name</Label>
               <Input value={planName} onChange={(e) => setPlanName(e.target.value)} required placeholder="Pro Monthly" />
             </div>
+            {razorpayConns.length > 0 && (
+              <div className="space-y-1.5">
+                <Label>Gateway Mandate Provider</Label>
+                <Select value={planConnectionId} onChange={(e) => setPlanConnectionId(e.target.value)}>
+                  <option value="">NYX Sandbox Simulator</option>
+                  {razorpayConns.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.displayName} (Razorpay UPI AutoPay / e-Mandate · {c.mode})
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="space-y-1.5">
                 <Label>Amount</Label>
@@ -372,6 +449,14 @@ export default function SubscriptionsPage() {
                     {c.name} ({c.email})
                   </option>
                 ))}
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Mandate Method</Label>
+              <Select value={subMethod} onChange={(e) => setSubMethod(e.target.value)}>
+                <option value="UPI">UPI AutoPay</option>
+                <option value="CARD_CREDIT">Card e-Mandate</option>
+                <option value="NET_BANKING">NetBanking eNACH</option>
               </Select>
             </div>
             <div className="flex justify-end gap-2">

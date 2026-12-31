@@ -63,6 +63,7 @@ export default function ReconciliationPage() {
   const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [running, setRunning] = useState(false);
+  const [matchingUtrs, setMatchingUtrs] = useState(false);
   const [reviewModal, setReviewModal] = useState<{
     matchId: string;
     action: "reject" | "ignore";
@@ -92,6 +93,24 @@ export default function ReconciliationPage() {
       toast.error(err instanceof Error ? err.message : "Could not run reconciliation");
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function handleMatchUtrs() {
+    setMatchingUtrs(true);
+    try {
+      const res = await fetch("/api/v1/reconciliation/utr-match", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "UTR matching failed");
+      toast.success(
+        `Scanned ${json.scannedCsvRows} bank CSV rows: ${json.matchedUtrCount} UTR verified, ${json.allocatedLinkCount} fee link(s) settled.`
+      );
+      await queryClient.invalidateQueries({ queryKey: ["reconciliation"] });
+      await queryClient.invalidateQueries({ queryKey: ["campus-fees"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not match bank UTRs");
+    } finally {
+      setMatchingUtrs(false);
     }
   }
 
@@ -128,7 +147,16 @@ export default function ReconciliationPage() {
             Deterministic multi-stage matching comparing payments against provider settlements with full match explainability and audit trails.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={matchingUtrs}
+            onClick={handleMatchUtrs}
+          >
+            <Check className="mr-1.5 h-3.5 w-3.5" />
+            {matchingUtrs ? "Matching UTRs..." : "Match Bank UTRs"}
+          </Button>
           <Button
             variant="secondary"
             size="sm"

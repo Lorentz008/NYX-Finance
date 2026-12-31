@@ -10,8 +10,11 @@ import type {
   CreateCollectionRefundResult,
   CreateLinkInput,
   CreateLinkResult,
+  CreateProviderPlanInput,
+  CreateProviderSubscriptionInput,
   CreateQrInput,
   CreateQrResult,
+  CreateRouteTransferInput,
   FetchPaymentsResult,
   FetchPayoutsResult,
   NormalizedPaymentRecord,
@@ -210,6 +213,22 @@ export class RazorpayCollectionAdapter implements ProviderCollectionAdapter {
   }
 
   async createCheckoutSession(input: CreateCheckoutInput): Promise<CreateCheckoutResult> {
+    const orderPayload: Record<string, unknown> = {
+      amount: input.amountMinor,
+      currency: input.currency.toUpperCase(),
+      receipt: (input.referenceId || `nyx_${Date.now()}`).slice(0, 40),
+      notes: input.description ? { description: input.description } : undefined,
+    };
+    if (input.transfers && input.transfers.length > 0) {
+      orderPayload.transfers = input.transfers.map((t) => ({
+        account: t.account,
+        amount: t.amount,
+        currency: t.currency.toUpperCase(),
+        on_hold: t.on_hold ? 1 : 0,
+        notes: t.notes,
+      }));
+    }
+
     const order = await this.request<{
       id: string;
       amount: number;
@@ -217,12 +236,7 @@ export class RazorpayCollectionAdapter implements ProviderCollectionAdapter {
       status: string;
     }>("/orders", {
       method: "POST",
-      body: JSON.stringify({
-        amount: input.amountMinor,
-        currency: input.currency.toUpperCase(),
-        receipt: (input.referenceId || `nyx_${Date.now()}`).slice(0, 40),
-        notes: input.description ? { description: input.description } : undefined,
-      }),
+      body: JSON.stringify(orderPayload),
     });
 
     return {
@@ -234,6 +248,106 @@ export class RazorpayCollectionAdapter implements ProviderCollectionAdapter {
         ...(order as unknown as Record<string, unknown>),
         razorpayKeyId: this.keyId,
       },
+    };
+  }
+
+  async createPlan(input: CreateProviderPlanInput) {
+    const period = input.interval === "ANNUAL" ? "yearly" : "monthly";
+    const intervalCount = input.interval === "QUARTERLY" ? 3 : 1;
+
+    const data = await this.request<{ id: string }>("/plans", {
+      method: "POST",
+      body: JSON.stringify({
+        period,
+        interval: intervalCount,
+        item: {
+          name: input.name.slice(0, 100),
+          amount: input.amountMinor,
+          currency: input.currency.toUpperCase(),
+          description: (input.description || input.name).slice(0, 255),
+        },
+      }),
+    });
+
+    return {
+      providerPlanId: data.id,
+      rawData: data as unknown as Record<string, unknown>,
+    };
+  }
+
+  async createSubscription(input: CreateProviderSubscriptionInput) {
+    const startAt =
+      input.trialDays && input.trialDays > 0
+        ? Math.floor(Date.now() / 1000) + input.trialDays * 86_400
+        : undefined;
+
+    const data = await this.request<{
+      id: string;
+      status: string;
+      short_url?: string;
+    }>("/subscriptions", {
+      method: "POST",
+      body: JSON.stringify({
+        plan_id: input.providerPlanId,
+        total_count: input.totalCount ?? 120,
+        customer_notify: 1,
+        ...(startAt ? { start_at: startAt } : {}),
+        ...(input.customerEmail || input.customerPhone
+          ? {
+              notify_info: {
+                ...(input.customerEmail ? { notify_email: input.customerEmail } : {}),
+                ...(input.customerPhone ? { notify_phone: input.customerPhone } : {}),
+              },
+            }
+          : {}),
+        ...(input.notes ? { notes: input.notes } : {}),
+      }),
+    });
+
+    return {
+      providerSubscriptionId: data.id,
+      shortUrl: data.short_url,
+      status: data.status,
+      rawData: data as unknown as Record<string, unknown>,
+    };
+  }
+
+  async cancelSubscription(providerSubscriptionId: string) {
+    const data = await this.request<{ status?: string }>(
+      `/subscriptions/${providerSubscriptionId}/cancel`,
+      {
+        method: "POST",
+        body: JSON.stringify({ cancel_at_cycle_end: 0 }),
+      }
+    );
+    return { cancelled: data.status === "cancelled" };
+  }
+
+  async createRouteTransfer(input: CreateRouteTransferInput) {
+    const data = await this.request<{
+      items?: Array<{ id: string; status: string }>;
+      id?: string;
+      status?: string;
+    }>(`/payments/${input.providerPaymentId}/transfers`, {
+      method: "POST",
+      body: JSON.stringify({
+        transfers: [
+          {
+            account: input.linkedAccountId,
+            amount: input.amountMinor,
+            currency: input.currency.toUpperCase(),
+            on_hold: input.onHold ? 1 : 0,
+            ...(input.notes ? { notes: input.notes } : {}),
+          },
+        ],
+      }),
+    });
+
+    const first = data.items?.[0];
+    return {
+      transferId: first?.id || data.id || `trf_${Date.now()}`,
+      status: (first?.status || data.status || "created").toUpperCase(),
+      rawData: data as unknown as Record<string, unknown>,
     };
   }
 
