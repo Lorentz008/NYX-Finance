@@ -18,6 +18,7 @@ interface PublicLinkData {
   shortCode: string;
   title: string;
   description: string | null;
+  referenceId?: string | null;
   amountMinor: number;
   amountPaidMinor: number;
   currency: string;
@@ -34,6 +35,16 @@ interface PublicLinkData {
     mode: string;
     isDemo: boolean;
   };
+  invoiceSummary?: {
+    invoiceNumber: string;
+    discountMinor: number;
+    dueAt: string | null;
+    rollNumber: string | null;
+    program: string | null;
+    batch: string | null;
+    campaignTitle: string | null;
+    items: Array<{ description: string; lineTotalMinor: number }>;
+  } | null;
   receivingChannels?: {
     upiUri: string | null;
     upiVpa: string | null;
@@ -200,12 +211,56 @@ export default function PublicPaymentLinkPage() {
             <StatusBadge status={link.status} />
           </div>
 
-          <div className="mt-4 flex items-center gap-2 rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
-            <FlaskConical className="h-4 w-4 shrink-0 text-[#D97706]" />
-            <span>
-              <strong>TEST CHECKOUT</strong> — Simulated payment using MockPaymentProvider. Never enter real card or PIN data.
-            </span>
-          </div>
+          {link.isSimulated && (
+            <div className="mt-4 flex items-center gap-2 rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
+              <FlaskConical className="h-4 w-4 shrink-0 text-[#D97706]" />
+              <span>
+                <strong>TEST CHECKOUT</strong> — Simulated payment using MockPaymentProvider. Never enter real card or PIN data.
+              </span>
+            </div>
+          )}
+
+          {(link.invoiceSummary || link.referenceId) && (
+            <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-white p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-[#172033]">
+                  {link.invoiceSummary?.rollNumber
+                    ? `ID / Roll No: ${link.invoiceSummary.rollNumber}`
+                    : `Reference: ${link.referenceId}`}
+                </div>
+                {link.invoiceSummary?.invoiceNumber && (
+                  <span className="font-mono text-[11px] text-[#64748B]">
+                    {link.invoiceSummary.invoiceNumber}
+                  </span>
+                )}
+              </div>
+              {(link.invoiceSummary?.program || link.invoiceSummary?.batch) && (
+                <div className="mt-0.5 text-[11px] text-[#64748B]">
+                  {[link.invoiceSummary.program, link.invoiceSummary.batch].filter(Boolean).join(" · ")}
+                </div>
+              )}
+              {link.invoiceSummary && link.invoiceSummary.items.length > 0 && (
+                <div className="mt-2.5 space-y-1 border-t border-[#F1F5F9] pt-2">
+                  {link.invoiceSummary.items.map((item, idx) => (
+                    <div key={idx} className="flex items-center justify-between text-[11px] text-[#475569]">
+                      <span>{item.description}</span>
+                      <span className="nyx-num font-medium text-[#172033]">
+                        {formatMoney(item.lineTotalMinor, link.currency)}
+                      </span>
+                    </div>
+                  ))}
+                  {link.invoiceSummary.discountMinor > 0 && (
+                    <div className="flex items-center justify-between text-[11px] text-[#16A36A]">
+                      <span>Scholarship / Fee Waiver</span>
+                      <span className="nyx-num font-medium">
+                        -{formatMoney(link.invoiceSummary.discountMinor, link.currency)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4 text-xs">
             <div>

@@ -72,6 +72,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
       "/dashboard/payment-links",
       "/dashboard/checkout",
       "/dashboard/invoices",
+      "/dashboard/campus-fees",
       "/dashboard/payments",
       "/dashboard/transactions",
       "/dashboard/orders",
@@ -116,6 +117,10 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await expect(page.getByText(/Auto-Mapped Provider & Bank Presets/i)).toBeVisible();
     await page.getByRole("button", { name: /PayPal Activity Export/i }).click();
     await expect(page.getByRole("button", { name: /Sample Header CSV/i })).toBeVisible();
+
+    await page.goto("/dashboard/campus-fees");
+    await expect(page.getByText(/Campus & Batch Fee Collection/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Roll Out Student Fees/i })).toBeVisible();
 
     await page.goto("/dashboard/reports");
     await expect(page.getByText("QuickBooks Online Import")).toBeVisible();

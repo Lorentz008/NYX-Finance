@@ -41,6 +41,7 @@ import {
   FlaskConical,
   Radio,
   ShieldCheck,
+  GraduationCap,
 } from "lucide-react";
 import { COUNTRY_MARKET_PRESETS } from "@nyx/financial-core";
 import { toast } from "sonner";
@@ -78,6 +79,7 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/dashboard/payment-links", label: "Payment Links", icon: Link2 },
       { href: "/dashboard/checkout", label: "Checkout", icon: ShieldCheck },
       { href: "/dashboard/invoices", label: "Invoices", icon: FileText },
+      { href: "/dashboard/campus-fees", label: "Campus Fees", icon: GraduationCap },
     ],
   },
   {
@@ -119,6 +121,7 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 const EXTRA_PALETTE_SHORTCUTS = [
+  { href: "/dashboard/campus-fees", label: "Campus & Batch Fees", group: "Accept Payments" },
   { href: "/dashboard/onboarding", label: "Business Onboarding", group: "Workspace" },
   { href: "/dashboard/transactions", label: "Gateway Transactions Ledger", group: "Sandbox" },
   { href: "/dashboard/orders", label: "Gateway Orders", group: "Sandbox" },

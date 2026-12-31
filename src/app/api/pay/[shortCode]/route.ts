@@ -93,11 +93,54 @@ export async function GET(
     const { address: _omitAddress, ...safeOrg } = link.organization;
     void _omitAddress;
 
+    let invoiceSummary: {
+      invoiceNumber: string;
+      discountMinor: number;
+      dueAt: string | null;
+      rollNumber: string | null;
+      program: string | null;
+      batch: string | null;
+      campaignTitle: string | null;
+      items: Array<{ description: string; lineTotalMinor: number }>;
+    } | null = null;
+
+    if (link.invoiceId) {
+      const inv = await prisma.invoice.findFirst({
+        where: { id: link.invoiceId, organizationId: link.organizationId },
+        select: {
+          invoiceNumber: true,
+          discountMinor: true,
+          dueAt: true,
+          billingSnapshot: true,
+          items: { select: { description: true, lineTotalMinor: true } },
+        },
+      });
+      if (inv) {
+        const snap = (inv.billingSnapshot || {}) as {
+          rollNumber?: string;
+          program?: string;
+          batch?: string;
+          campaignTitle?: string;
+        };
+        invoiceSummary = {
+          invoiceNumber: inv.invoiceNumber,
+          discountMinor: inv.discountMinor,
+          dueAt: inv.dueAt ? inv.dueAt.toISOString() : null,
+          rollNumber: snap.rollNumber || link.referenceId || null,
+          program: snap.program || null,
+          batch: snap.batch || null,
+          campaignTitle: snap.campaignTitle || null,
+          items: inv.items,
+        };
+      }
+    }
+
     return NextResponse.json({
       paymentLink: {
         ...link,
         organization: safeOrg,
         status,
+        invoiceSummary,
         receivingChannels: {
           upiUri,
           upiVpa: canShowUpi ? profile.upiVpa : null,
