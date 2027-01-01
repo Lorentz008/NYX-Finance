@@ -39,6 +39,15 @@ export const onboardingSchema = z.object({
   taxIdLabel: z.string().trim().max(40).optional().or(z.literal("")),
   taxIdValue: z.string().trim().max(64).optional().or(z.literal("")),
   preferredProviders: z.array(z.enum(["razorpay", "stripe", "csv", "paypal"])).optional(),
+  strictKycRequired: z.boolean().optional().default(false),
+  panNumber: z.string().trim().max(16).optional().or(z.literal("")),
+  gstin: z.string().trim().max(24).optional().or(z.literal("")),
+  aadhaarNumber: z.string().trim().max(24).optional().or(z.literal("")),
+  bankAccountHolderName: z.string().trim().max(120).optional().or(z.literal("")),
+  bankName: z.string().trim().max(120).optional().or(z.literal("")),
+  bankBranch: z.string().trim().max(140).optional().or(z.literal("")),
+  bankAccountNumber: z.string().trim().max(24).optional().or(z.literal("")),
+  bankIfscCode: z.string().trim().max(16).optional().or(z.literal("")),
 });
 
 export const mobileLoginSchema = z.object({

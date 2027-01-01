@@ -3,9 +3,16 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Globe2, Building2, ShieldCheck, ArrowRight } from "lucide-react";
+import { CheckCircle2, Globe2, Building2, ShieldCheck, ArrowRight, AlertCircle } from "lucide-react";
 import { COUNTRY_MARKET_PRESETS, SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
+import {
+  validateAadhaarNumber,
+  validateGstin,
+  validateIfscFormat,
+  validateIndianBankAccount,
+  validatePanNumber,
+} from "@/lib/security/kyc-validation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -30,6 +37,18 @@ interface OnboardingResponse {
       city?: string;
       state?: string;
       postalCode?: string;
+      kycProfile?: {
+        pan?: string;
+        gstin?: string;
+        aadhaarMasked?: string;
+      };
+      receivingProfile?: {
+        bankName?: string;
+        bankBranch?: string;
+        accountHolderName?: string;
+        accountNumber?: string;
+        ifscOrRoutingCode?: string;
+      };
     } | null;
     taxIdLabel: string | null;
     taxIdValue: string | null;
@@ -61,6 +80,17 @@ export default function BusinessOnboardingPage() {
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
   const [postalCode, setPostalCode] = useState("");
+  const [panNumber, setPanNumber] = useState("");
+  const [gstin, setGstin] = useState("");
+  const [aadhaarNumber, setAadhaarNumber] = useState("");
+  const [savedAadhaarMasked, setSavedAadhaarMasked] = useState("");
+  const [bankAccountNumber, setBankAccountNumber] = useState("");
+  const [bankIfscCode, setBankIfscCode] = useState("");
+  const [bankAccountHolderName, setBankAccountHolderName] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [bankBranch, setBankBranch] = useState("");
+  const [verifyingBank, setVerifyingBank] = useState(false);
+  const [bankCheckMessage, setBankCheckMessage] = useState<string | null>(null);
   const [preferredProviders, setPreferredProviders] = useState<string[]>(["stripe", "csv"]);
 
   const { data, isLoading } = useQuery<OnboardingResponse>({
@@ -91,6 +121,17 @@ export default function BusinessOnboardingPage() {
     setCity(o.address?.city || "");
     setState(o.address?.state || "");
     setPostalCode(o.address?.postalCode || "");
+    if (o.address?.kycProfile?.pan) setPanNumber(o.address.kycProfile.pan);
+    if (o.address?.kycProfile?.gstin) setGstin(o.address.kycProfile.gstin);
+    if (o.address?.kycProfile?.aadhaarMasked) setSavedAadhaarMasked(o.address.kycProfile.aadhaarMasked);
+    if (o.address?.receivingProfile) {
+      const rp = o.address.receivingProfile;
+      if (rp.accountNumber) setBankAccountNumber(rp.accountNumber);
+      if (rp.ifscOrRoutingCode) setBankIfscCode(rp.ifscOrRoutingCode);
+      if (rp.accountHolderName) setBankAccountHolderName(rp.accountHolderName);
+      if (rp.bankName) setBankName(rp.bankName);
+      if (rp.bankBranch) setBankBranch(rp.bankBranch);
+    }
     if (o.preferredProviders?.length) {
       setPreferredProviders(o.preferredProviders);
     }
@@ -113,7 +154,60 @@ export default function BusinessOnboardingPage() {
     );
   }
 
+  const isIndiaKyc = country === "IN";
+  const panValidation = panNumber.trim() ? validatePanNumber(panNumber) : null;
+  const gstinValidation = gstin.trim() ? validateGstin(gstin, panNumber) : null;
+  const aadhaarValidation = aadhaarNumber.trim() ? validateAadhaarNumber(aadhaarNumber) : null;
+  const acctValidation = bankAccountNumber.trim()
+    ? validateIndianBankAccount(bankAccountNumber)
+    : null;
+  const ifscValidation = bankIfscCode.trim() ? validateIfscFormat(bankIfscCode) : null;
+
+  const indiaKycCompleteAndValid =
+    !isIndiaKyc ||
+    (Boolean(panValidation?.valid) &&
+      (Boolean(aadhaarValidation?.valid) || Boolean(savedAadhaarMasked && !aadhaarNumber.trim())) &&
+      (!gstin.trim() || Boolean(gstinValidation?.valid)) &&
+      Boolean(acctValidation?.valid) &&
+      Boolean(ifscValidation?.valid) &&
+      Boolean(bankAccountHolderName.trim()) &&
+      Boolean(bankName.trim()));
+
+  async function handleVerifyOnboardingBank() {
+    setVerifyingBank(true);
+    setBankCheckMessage(null);
+    try {
+      const res = await fetch("/api/v1/kyc/verify-bank-account", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountNumber: bankAccountNumber.trim(),
+          ifscCode: bankIfscCode.trim(),
+          expectedHolderName: bankAccountHolderName.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not verify IFSC / Bank Account");
+      if (json.bankDetails?.bank) setBankName(json.bankDetails.bank);
+      if (json.bankDetails?.branch) setBankBranch(`${json.bankDetails.branch}, ${json.bankDetails.city}`);
+      if (json.registeredName) setBankAccountHolderName(json.registeredName);
+      setBankCheckMessage(json.message);
+      toast.success(json.pennyDropVerified ? "NPCI Penny-Drop verified account holder!" : "RBI IFSC & bank branch verified!");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Bank verification failed";
+      setBankCheckMessage(msg);
+      toast.error(msg);
+    } finally {
+      setVerifyingBank(false);
+    }
+  }
+
   async function handleSave() {
+    if (!indiaKycCompleteAndValid) {
+      toast.error("Complete valid Indian PAN, Aadhaar, and Bank/IFSC details before finishing.");
+      setStep(2);
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch("/api/v1/onboarding", {
@@ -131,9 +225,18 @@ export default function BusinessOnboardingPage() {
           currency,
           timezone,
           taxIdLabel,
-          taxIdValue,
+          taxIdValue: gstin.trim() || panNumber.trim() || taxIdValue,
           address: { line1, city, state, postalCode },
           preferredProviders,
+          strictKycRequired: isIndiaKyc && !savedAadhaarMasked,
+          panNumber: panNumber.trim() || undefined,
+          gstin: gstin.trim() || undefined,
+          aadhaarNumber: aadhaarNumber.trim() || undefined,
+          bankAccountNumber: bankAccountNumber.trim() || undefined,
+          bankIfscCode: bankIfscCode.trim() || undefined,
+          bankAccountHolderName: bankAccountHolderName.trim() || undefined,
+          bankName: bankName.trim() || undefined,
+          bankBranch: bankBranch.trim() || undefined,
         }),
       });
       const json = await res.json();
@@ -404,11 +507,156 @@ export default function BusinessOnboardingPage() {
                 </div>
               </div>
 
+              {isIndiaKyc && (
+                <div className="space-y-4 rounded-xl border border-[#635BFF]/25 bg-[#F8F9FF] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[#172033]">
+                      Authentic Indian Business KYC &amp; Bank Verification (Required for India)
+                    </div>
+                    <span className="text-[11px] text-[#64748B]">
+                      Strict PAN, Aadhaar Verhoeff, GSTIN &amp; RBI IFSC checks enforced
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="ob-pan">Business / Proprietor PAN *</Label>
+                      <Input
+                        id="ob-pan"
+                        value={panNumber}
+                        onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                        placeholder="AABCP1234D"
+                        className="bg-white font-mono uppercase"
+                      />
+                      {panValidation && (
+                        <p className={`text-[11px] ${panValidation.valid ? "text-[#16A36A]" : "text-[#DC4545]"}`}>
+                          {panValidation.valid ? `Valid (${panValidation.entityType})` : panValidation.error}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ob-aadhaar">
+                        Signatory Aadhaar * {savedAadhaarMasked ? `(${savedAadhaarMasked})` : ""}
+                      </Label>
+                      <Input
+                        id="ob-aadhaar"
+                        value={aadhaarNumber}
+                        onChange={(e) => setAadhaarNumber(e.target.value)}
+                        placeholder={savedAadhaarMasked || "12-digit UIDAI number"}
+                        className="bg-white font-mono"
+                      />
+                      {aadhaarValidation && (
+                        <p className={`text-[11px] ${aadhaarValidation.valid ? "text-[#16A36A]" : "text-[#DC4545]"}`}>
+                          {aadhaarValidation.valid ? `Verhoeff Verified (${aadhaarValidation.masked})` : aadhaarValidation.error}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ob-gstin">GSTIN (Optional · Auto-matches PAN)</Label>
+                      <Input
+                        id="ob-gstin"
+                        value={gstin}
+                        onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                        placeholder="27AABCP1234D1Z5"
+                        className="bg-white font-mono uppercase"
+                      />
+                      {gstinValidation && (
+                        <p className={`text-[11px] ${gstinValidation.valid ? "text-[#16A36A]" : "text-[#DC4545]"}`}>
+                          {gstinValidation.valid ? "GSTIN Checksum & PAN Verified" : gstinValidation.error}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 border-t border-[#E5E7EB] pt-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="ob-acct">Settlement Bank Account Number *</Label>
+                      <Input
+                        id="ob-acct"
+                        value={bankAccountNumber}
+                        onChange={(e) => setBankAccountNumber(e.target.value)}
+                        placeholder="9 to 18 digits"
+                        className="bg-white font-mono"
+                      />
+                      {acctValidation && !acctValidation.valid && (
+                        <p className="text-[11px] text-[#DC4545]">{acctValidation.error}</p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ob-ifsc">IFSC Code * (Auto-fetches Bank &amp; Branch)</Label>
+                      <div className="flex gap-2">
+                        <Input
+                          id="ob-ifsc"
+                          value={bankIfscCode}
+                          onChange={(e) => setBankIfscCode(e.target.value.toUpperCase())}
+                          placeholder="HDFC0000123"
+                          className="bg-white font-mono uppercase"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={verifyingBank || !acctValidation?.valid || !ifscValidation?.valid}
+                          onClick={handleVerifyOnboardingBank}
+                        >
+                          {verifyingBank ? "Checking..." : "Verify Bank"}
+                        </Button>
+                      </div>
+                      {ifscValidation && !ifscValidation.valid && (
+                        <p className="text-[11px] text-[#DC4545]">{ifscValidation.error}</p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ob-holder">Bank Account Holder Name *</Label>
+                      <Input
+                        id="ob-holder"
+                        value={bankAccountHolderName}
+                        onChange={(e) => setBankAccountHolderName(e.target.value)}
+                        placeholder="Legal account holder name"
+                        className="bg-white"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ob-bankname">Bank Name {bankBranch ? `(${bankBranch})` : "*"}</Label>
+                      <Input
+                        id="ob-bankname"
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                        placeholder="Auto-filled on IFSC verify"
+                        className="bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  {bankCheckMessage && (
+                    <div className="rounded-lg border border-[#E5E7EB] bg-white p-2.5 text-[11px] text-[#475569]">
+                      {bankCheckMessage}
+                    </div>
+                  )}
+
+                  {!indiaKycCompleteAndValid && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#D97706]">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      Complete valid PAN, Verhoeff-verified Aadhaar, Bank Account Number, IFSC, Bank Name &amp; Account Holder Name to proceed.
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-between">
                 <Button type="button" variant="secondary" onClick={() => setStep(1)}>
                   Back
                 </Button>
-                <Button type="button" onClick={() => setStep(3)}>
+                <Button
+                  type="button"
+                  disabled={!indiaKycCompleteAndValid}
+                  onClick={() => setStep(3)}
+                >
                   Continue <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
                 </Button>
               </div>
@@ -467,7 +715,11 @@ export default function BusinessOnboardingPage() {
                 <Button type="button" variant="secondary" onClick={() => setStep(2)}>
                   Back
                 </Button>
-                <Button type="button" disabled={saving || !name.trim()} onClick={handleSave}>
+                <Button
+                  type="button"
+                  disabled={saving || !name.trim() || !indiaKycCompleteAndValid}
+                  onClick={handleSave}
+                >
                   {saving ? "Saving..." : "Complete Onboarding"}
                 </Button>
               </div>

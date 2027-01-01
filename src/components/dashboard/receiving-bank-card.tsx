@@ -3,7 +3,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
-import { QrCode, Building2, Save, CheckCircle2 } from "lucide-react";
+import { validateIfscFormat, validateIndianBankAccount } from "@/lib/security/kyc-validation";
+import { QrCode, Building2, Save, CheckCircle2, ShieldCheck } from "lucide-react";
 import { SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,9 +18,12 @@ interface ReceivingProfileDto {
   upiPayeeName: string | null;
   bankTransferEnabled: boolean;
   bankName: string | null;
+  bankBranch?: string | null;
   accountHolderName: string | null;
   accountNumber: string | null;
   ifscOrRoutingCode: string | null;
+  ifscVerified?: boolean;
+  pennyDropVerifiedName?: string | null;
   swiftOrBic: string | null;
   iban: string | null;
   bankCurrency: string;
@@ -48,9 +52,14 @@ export function ReceivingBankCard() {
 
   const [bankTransferEnabled, setBankTransferEnabled] = useState(false);
   const [bankName, setBankName] = useState("");
+  const [bankBranch, setBankBranch] = useState("");
   const [accountHolderName, setAccountHolderName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [ifscOrRoutingCode, setIfscOrRoutingCode] = useState("");
+  const [ifscVerified, setIfscVerified] = useState(false);
+  const [pennyDropVerifiedName, setPennyDropVerifiedName] = useState("");
+  const [verifyingBank, setVerifyingBank] = useState(false);
+  const [bankVerifyMsg, setBankVerifyMsg] = useState<string | null>(null);
   const [swiftOrBic, setSwiftOrBic] = useState("");
   const [iban, setIban] = useState("");
   const [bankCurrency, setBankCurrency] = useState("INR");
@@ -72,17 +81,70 @@ export function ReceivingBankCard() {
     setUpiPayeeName(p.upiPayeeName || "");
     setBankTransferEnabled(p.bankTransferEnabled);
     setBankName(p.bankName || "");
+    setBankBranch(p.bankBranch || "");
     setAccountHolderName(p.accountHolderName || "");
     setAccountNumber(p.accountNumber || "");
     setIfscOrRoutingCode(p.ifscOrRoutingCode || "");
+    setIfscVerified(Boolean(p.ifscVerified));
+    setPennyDropVerifiedName(p.pennyDropVerifiedName || "");
     setSwiftOrBic(p.swiftOrBic || "");
     setIban(p.iban || "");
     setBankCurrency(p.bankCurrency || "INR");
     setInstructions(p.instructions || "");
   }, [data]);
 
+  async function handleVerifyBank() {
+    setVerifyingBank(true);
+    setBankVerifyMsg(null);
+    try {
+      const res = await fetch("/api/v1/kyc/verify-bank-account", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountNumber: accountNumber.trim(),
+          ifscCode: ifscOrRoutingCode.trim(),
+          expectedHolderName: accountHolderName.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Verification failed");
+      if (json.bankDetails?.bank) {
+        setBankName(json.bankDetails.bank);
+      }
+      if (json.bankDetails?.branch) {
+        setBankBranch(`${json.bankDetails.branch}, ${json.bankDetails.city}`);
+      }
+      setIfscVerified(Boolean(json.ifscVerified));
+      if (json.registeredName) {
+        setAccountHolderName(json.registeredName);
+        setPennyDropVerifiedName(json.registeredName);
+      }
+      setBankVerifyMsg(json.message);
+      toast.success(json.pennyDropVerified ? "Account holder & IFSC verified via NPCI!" : "IFSC & Bank branch verified!");
+    } catch (err) {
+      setIfscVerified(false);
+      const msg = err instanceof Error ? err.message : "Could not verify IFSC / Bank Account";
+      setBankVerifyMsg(msg);
+      toast.error(msg);
+    } finally {
+      setVerifyingBank(false);
+    }
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    if (bankTransferEnabled && bankCurrency.toUpperCase() === "INR") {
+      const acct = validateIndianBankAccount(accountNumber);
+      if (!acct.valid) {
+        toast.error(acct.error || "Invalid Indian bank account number");
+        return;
+      }
+      const ifscCheck = validateIfscFormat(ifscOrRoutingCode);
+      if (!ifscCheck.valid) {
+        toast.error(ifscCheck.error || "Invalid IFSC code");
+        return;
+      }
+    }
     setSaving(true);
     try {
       const res = await fetch("/api/v1/receiving-accounts", {
@@ -94,9 +156,12 @@ export function ReceivingBankCard() {
           upiPayeeName: upiPayeeName.trim() || null,
           bankTransferEnabled,
           bankName: bankName.trim() || null,
+          bankBranch: bankBranch.trim() || null,
           accountHolderName: accountHolderName.trim() || null,
           accountNumber: accountNumber.trim() || null,
           ifscOrRoutingCode: ifscOrRoutingCode.trim() || null,
+          ifscVerified,
+          pennyDropVerifiedName: pennyDropVerifiedName.trim() || null,
           swiftOrBic: swiftOrBic.trim() || null,
           iban: iban.trim() || null,
           bankCurrency,
@@ -236,18 +301,38 @@ export function ReceivingBankCard() {
                   <Input
                     id="recv-acct"
                     value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value)}
+                    onChange={(e) => {
+                      setAccountNumber(e.target.value);
+                      setPennyDropVerifiedName("");
+                    }}
                     placeholder="50200012345678"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="recv-ifsc">IFSC / Routing / Sort Code</Label>
-                  <Input
-                    id="recv-ifsc"
-                    value={ifscOrRoutingCode}
-                    onChange={(e) => setIfscOrRoutingCode(e.target.value)}
-                    placeholder="HDFC0001234 or 021000021"
-                  />
+                  <div className="flex gap-1.5">
+                    <Input
+                      id="recv-ifsc"
+                      value={ifscOrRoutingCode}
+                      onChange={(e) => {
+                        setIfscOrRoutingCode(e.target.value.toUpperCase());
+                        setIfscVerified(false);
+                      }}
+                      placeholder="HDFC0000123"
+                    />
+                    {bankCurrency === "INR" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={verifyingBank || !accountNumber.trim() || !ifscOrRoutingCode.trim()}
+                        onClick={handleVerifyBank}
+                      >
+                        <ShieldCheck className="mr-1 h-3.5 w-3.5" />
+                        {verifyingBank ? "..." : "Verify"}
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="recv-curr">Receiving Currency</Label>
@@ -267,6 +352,22 @@ export function ReceivingBankCard() {
                   </Select>
                 </div>
               </div>
+
+              {(bankBranch || bankVerifyMsg || pennyDropVerifiedName) && (
+                <div className="rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-3 text-[11px] text-[#475569]">
+                  {pennyDropVerifiedName && (
+                    <div className="font-semibold text-[#16A36A]">
+                      NPCI Penny-Drop Registered Account Holder: {pennyDropVerifiedName}
+                    </div>
+                  )}
+                  {bankBranch && (
+                    <div className="font-medium text-[#172033]">
+                      Verified Branch: {bankBranch}
+                    </div>
+                  )}
+                  {bankVerifyMsg && <div className="mt-0.5">{bankVerifyMsg}</div>}
+                </div>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">

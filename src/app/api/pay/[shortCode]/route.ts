@@ -248,9 +248,12 @@ export async function GET(
             profile.bankTransferEnabled && profile.bankName
               ? {
                   bankName: profile.bankName,
+                  bankBranch: profile.bankBranch || null,
                   accountHolderName: profile.accountHolderName,
                   accountNumber: profile.accountNumber,
                   ifscOrRoutingCode: profile.ifscOrRoutingCode,
+                  ifscVerified: Boolean(profile.ifscVerified),
+                  pennyDropVerifiedName: profile.pennyDropVerifiedName || null,
                   swiftOrBic: profile.swiftOrBic,
                   iban: profile.iban,
                   bankCurrency: profile.bankCurrency,

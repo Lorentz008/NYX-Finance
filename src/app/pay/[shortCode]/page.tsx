@@ -87,9 +87,12 @@ interface PublicLinkData {
     upiPayeeName: string | null;
     bankTransfer: {
       bankName: string;
+      bankBranch?: string | null;
       accountHolderName: string | null;
       accountNumber: string | null;
       ifscOrRoutingCode: string | null;
+      ifscVerified?: boolean;
+      pennyDropVerifiedName?: string | null;
       swiftOrBic: string | null;
       iban: string | null;
       bankCurrency: string;
@@ -1006,17 +1009,36 @@ export default function PublicPaymentLinkPage() {
 
                   {link.receivingChannels?.bankTransfer && (
                     <div className="space-y-2 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-4 text-xs">
-                      <div className="flex items-center gap-1.5 font-semibold text-[#172033]">
-                        <Landmark className="h-4 w-4 text-[#635BFF]" /> Bank Transfer Details
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-semibold text-[#172033]">
+                          <Landmark className="h-4 w-4 text-[#635BFF]" /> Bank Transfer Details
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px]">
+                          {link.receivingChannels.bankTransfer.ifscVerified && (
+                            <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 font-semibold text-[#16A36A]">
+                              IFSC Verified
+                            </span>
+                          )}
+                          {link.receivingChannels.bankTransfer.pennyDropVerifiedName && (
+                            <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 font-semibold text-[#4F46E5]">
+                              NPCI Holder Verified
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
                         <span className="text-[#64748B]">Beneficiary:</span>
                         <span className="font-medium text-[#172033]">
-                          {link.receivingChannels.bankTransfer.accountHolderName || link.organization.name}
+                          {link.receivingChannels.bankTransfer.pennyDropVerifiedName ||
+                            link.receivingChannels.bankTransfer.accountHolderName ||
+                            link.organization.name}
                         </span>
-                        <span className="text-[#64748B]">Bank Name:</span>
+                        <span className="text-[#64748B]">Bank &amp; Branch:</span>
                         <span className="font-medium text-[#172033]">
                           {link.receivingChannels.bankTransfer.bankName}
+                          {link.receivingChannels.bankTransfer.bankBranch
+                            ? ` · ${link.receivingChannels.bankTransfer.bankBranch}`
+                            : ""}
                         </span>
                         {link.receivingChannels.bankTransfer.accountNumber && (
                           <>

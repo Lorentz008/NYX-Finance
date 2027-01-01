@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { currencyCodeSchema } from "@nyx/validation";
+import { validateIfscFormat, validateIndianBankAccount } from "@/lib/security/kyc-validation";
 
 export const UPI_VPA_REGEX = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9.-]{2,64}$/;
 
@@ -9,9 +10,12 @@ export interface ReceivingProfile {
   upiPayeeName: string | null;
   bankTransferEnabled: boolean;
   bankName: string | null;
+  bankBranch?: string | null;
   accountHolderName: string | null;
   accountNumber: string | null;
   ifscOrRoutingCode: string | null;
+  ifscVerified?: boolean;
+  pennyDropVerifiedName?: string | null;
   swiftOrBic: string | null;
   iban: string | null;
   bankCurrency: string;
@@ -26,9 +30,12 @@ export const receivingProfileSchema = z
     upiPayeeName: z.string().trim().max(100).optional().nullable(),
     bankTransferEnabled: z.boolean().default(false),
     bankName: z.string().trim().max(120).optional().nullable(),
+    bankBranch: z.string().trim().max(140).optional().nullable(),
     accountHolderName: z.string().trim().max(120).optional().nullable(),
     accountNumber: z.string().trim().max(40).optional().nullable(),
     ifscOrRoutingCode: z.string().trim().max(32).optional().nullable(),
+    ifscVerified: z.boolean().optional(),
+    pennyDropVerifiedName: z.string().trim().max(120).optional().nullable(),
     swiftOrBic: z.string().trim().max(24).optional().nullable(),
     iban: z.string().trim().max(42).optional().nullable(),
     bankCurrency: currencyCodeSchema.default("INR"),
@@ -75,6 +82,26 @@ export const receivingProfileSchema = z
           message: "Provide an Account Number or IBAN.",
         });
       }
+      if (val.bankCurrency?.toUpperCase() === "INR") {
+        if (val.accountNumber?.trim()) {
+          const acctCheck = validateIndianBankAccount(val.accountNumber);
+          if (!acctCheck.valid) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["accountNumber"],
+              message: acctCheck.error || "Invalid Indian bank account number.",
+            });
+          }
+        }
+        const ifscRes = validateIfscFormat(val.ifscOrRoutingCode || "");
+        if (!ifscRes.valid) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["ifscOrRoutingCode"],
+            message: ifscRes.error || "Valid 11-character IFSC code is required for INR accounts.",
+          });
+        }
+      }
     }
   });
 
@@ -96,9 +123,12 @@ export function normalizeReceivingProfile(raw: unknown): ReceivingProfile {
       obj.bankTransferEnabled && str("bankName") && (str("accountNumber") || str("iban"))
     ),
     bankName: str("bankName"),
+    bankBranch: str("bankBranch"),
     accountHolderName: str("accountHolderName"),
     accountNumber: str("accountNumber"),
     ifscOrRoutingCode: str("ifscOrRoutingCode"),
+    ifscVerified: Boolean(obj.ifscVerified),
+    pennyDropVerifiedName: str("pennyDropVerifiedName"),
     swiftOrBic: str("swiftOrBic"),
     iban: str("iban"),
     bankCurrency: str("bankCurrency")?.toUpperCase() || "INR",
