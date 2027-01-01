@@ -8,12 +8,18 @@ on:
 jobs:
   trigger-cron:
     runs-on: ubuntu-latest
-    if: ${{ secrets.CRON_SECRET != '' }}
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      NYX_APP_URL: ${{ vars.NYX_APP_URL || 'https://nyx-finance-eight.vercel.app' }}
     steps:
       - name: Run NYX scheduled maintenance endpoint
         run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET not configured; skipping cron trigger."
+            exit 0
+          fi
           status=$(curl -sS -o /tmp/cron_res.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            "${{ vars.NYX_APP_URL || 'https://nyx-finance-eight.vercel.app' }}/api/cron/process")
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$NYX_APP_URL/api/cron/process")
           cat /tmp/cron_res.json
           test "$status" -eq 200
