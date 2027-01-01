@@ -54,6 +54,8 @@ interface CoutureRunwayResponse {
     marketplaceVolumeMinor?: number;
     marketplaceCommissionMinor?: number;
     delayedMarketplacePayoutsMinor?: number;
+    eligibleWorkingCapitalMinor?: number;
+    t0CashUnlockPotentialMinor?: number;
     logisticsPackagingBurnMinor: number;
     trueContributionMarginPct: number;
     totalStoreCapexMinor: number;
@@ -265,8 +267,14 @@ export function CoutureUnitEconomicsCard() {
               {formatMoney(r.marketplaceCommissionMinor ?? 0, c)}
             </div>
             <div className="mt-0.5 text-[11px] text-[#64748B]">
-              15d+ unsettled payouts: {formatMoney(r.delayedMarketplacePayoutsMinor ?? 0, c)}
+              15d+ unsettled payouts: {formatMoney(r.delayedMarketplacePayoutsMinor ?? 0, c)} · T+0 Unlock:{" "}
+              {formatMoney(r.t0CashUnlockPotentialMinor ?? 0, c)}
             </div>
+            {(r.eligibleWorkingCapitalMinor ?? 0) > 0 && (
+              <div className="mt-0.5 text-[11px] font-medium text-[#635BFF]">
+                WC Credit Capacity: ~{formatMoney(r.eligibleWorkingCapitalMinor ?? 0, c)}
+              </div>
+            )}
           </div>
         </div>
 

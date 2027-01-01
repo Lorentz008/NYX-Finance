@@ -10,6 +10,8 @@ import {
   extractReceivingProfileFromAddress,
 } from "@/lib/payments/upi-and-bank";
 import { extractWhitelabelConfigFromAddress } from "@/lib/branding/whitelabel";
+import { extractPromoRulesFromAddress } from "@/lib/payments/promo-and-rto";
+import { getGatewayHealthAdvisory } from "@/lib/integrations/failover-router";
 import { decryptJson } from "@/lib/security/encryption";
 import type { DecryptedProviderCredentials } from "@/lib/integrations/base/types";
 
@@ -91,6 +93,16 @@ export async function GET(
       Boolean(profile.upiVpa) &&
       link.currency.toUpperCase() === "INR" &&
       remainingMinor > 0;
+    const directBankOrUpiReady =
+      canShowUpi || (profile.bankTransferEnabled && Boolean(profile.bankName));
+
+    const [railAdvisory] = await Promise.all([
+      getGatewayHealthAdvisory({
+        organizationId: link.organizationId,
+        activeDirectBankOrUpi: directBankOrUpiReady,
+      }),
+    ]);
+    const promoRules = extractPromoRulesFromAddress(link.organization.address);
 
     const upiUri = canShowUpi
       ? buildUpiPaymentUri({
@@ -226,6 +238,8 @@ export async function GET(
           recommendedSplitMinor: 9_500_000,
           estimatedGatewayFeeSavedMinor: Math.round(remainingMinor * 0.029),
         },
+        railAdvisory,
+        hasActivePromos: promoRules.length > 0,
         receivingChannels: {
           upiUri,
           upiVpa: canShowUpi ? profile.upiVpa : null,

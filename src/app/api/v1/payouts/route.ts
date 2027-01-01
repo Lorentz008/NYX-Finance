@@ -16,6 +16,10 @@ const payoutSchema = z.object({
   currency: z.enum(["INR", "USD", "EUR", "GBP"]).optional(),
   mode: z.enum(["IMPS", "NEFT", "RTGS", "UPI"]).default("IMPS"),
   purpose: z.string().min(2).max(80).default("vendor_payout"),
+  tdsSection: z
+    .enum(["NONE", "194C_1", "194C_2", "194J_10", "194H_5"])
+    .optional()
+    .default("NONE"),
   executionRail: z.enum(["SANDBOX", "RAZORPAYX", "STRIPE"]).optional().default("SANDBOX"),
   providerConnectionId: z.string().optional(),
   razorpayxAccountNumber: z.string().trim().max(40).optional(),
@@ -71,6 +75,17 @@ export async function POST(req: NextRequest) {
 
     const currency = parsed.currency || ctx.organization.currency;
 
+    const TDS_BPS_MAP: Record<string, number> = {
+      NONE: 0,
+      "194C_1": 100,
+      "194C_2": 200,
+      "194J_10": 1000,
+      "194H_5": 500,
+    };
+    const tdsBps = TDS_BPS_MAP[parsed.tdsSection] ?? 0;
+    const tdsWithheldMinor = Math.round((parsed.amountMinor * tdsBps) / 10_000);
+    const netDisbursementMinor = Math.max(1, parsed.amountMinor - tdsWithheldMinor);
+
     let status: "QUEUED" | "PROCESSING" | "PROCESSED" | "FAILED" =
       parsed.simulateOutcome === "failed"
         ? "FAILED"
@@ -89,7 +104,7 @@ export async function POST(req: NextRequest) {
         organizationId: ctx.organization.id,
         rail: parsed.executionRail,
         providerConnectionId: parsed.providerConnectionId,
-        amountMinor: parsed.amountMinor,
+        amountMinor: netDisbursementMinor,
         currency,
         mode: parsed.mode,
         purpose: parsed.purpose,
@@ -121,7 +136,7 @@ export async function POST(req: NextRequest) {
       data: {
         organizationId: ctx.organization.id,
         beneficiaryId: beneficiary.id,
-        amountMinor: parsed.amountMinor,
+        amountMinor: netDisbursementMinor,
         feeMinor,
         currency,
         mode: parsed.mode,
@@ -157,14 +172,25 @@ export async function POST(req: NextRequest) {
       resourceId: payout.id,
       metadata: {
         status: payout.status,
-        amountMinor: payout.amountMinor,
+        grossAmountMinor: parsed.amountMinor,
+        tdsSection: parsed.tdsSection,
+        tdsWithheldMinor,
+        netDisbursementMinor: payout.amountMinor,
         isSimulated,
         executionRail: parsed.executionRail,
         providerPayoutRef,
       },
     });
 
-    const responsePayload = { payout };
+    const responsePayload = {
+      payout,
+      tdsBreakdown: {
+        tdsSection: parsed.tdsSection,
+        grossAmountMinor: parsed.amountMinor,
+        tdsWithheldMinor,
+        netDisbursementMinor: payout.amountMinor,
+      },
+    };
     await saveIdempotency({
       organizationId: ctx.organization.id,
       key: idempotencyKey,

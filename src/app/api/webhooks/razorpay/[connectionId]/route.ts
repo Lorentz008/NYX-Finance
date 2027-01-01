@@ -61,6 +61,14 @@ interface RazorpayTenantPayload {
         charge_at?: number;
       };
     };
+    virtual_account?: {
+      entity?: {
+        id: string;
+        status?: string;
+        amount_paid?: number;
+        notes?: Record<string, string>;
+      };
+    };
   };
 }
 
@@ -175,6 +183,7 @@ export async function POST(
   const pay = parsed.payload?.payment?.entity;
   const linkEntity = parsed.payload?.payment_link?.entity;
   const qrEntity = parsed.payload?.qr_code?.entity;
+  const vaEntity = parsed.payload?.virtual_account?.entity;
   const refund = parsed.payload?.refund?.entity;
   const subEntity = parsed.payload?.subscription?.entity;
 
@@ -233,6 +242,16 @@ export async function POST(
       }
     }
 
+    if (!matchedLinkId && vaEntity?.notes?.nyx_short_code) {
+      const linkByVaCode = await prisma.paymentLink.findFirst({
+        where: {
+          organizationId: connection.organizationId,
+          shortCode: vaEntity.notes.nyx_short_code,
+        },
+      });
+      matchedLinkId = linkByVaCode?.id ?? null;
+    }
+
     let matchedQrId: string | null = null;
     let matchedQrInvoiceId: string | null = null;
     let matchedQrUsageMode: string | null = null;
@@ -248,7 +267,8 @@ export async function POST(
     const txStatus =
       parsed.event === "payment.captured" ||
       parsed.event === "payment_link.paid" ||
-      parsed.event === "qr_code.credited"
+      parsed.event === "qr_code.credited" ||
+      parsed.event === "virtual_account.credited"
         ? "SUCCESSFUL"
         : parsed.event === "payment.failed"
           ? "FAILED"
@@ -313,7 +333,19 @@ export async function POST(
             `;
             const link = await tx.paymentLink.findUnique({ where: { id: matchedLinkId } });
             if (link && link.status !== "CANCELLED" && link.status !== "EXPIRED") {
-              targetInvoiceId = targetInvoiceId || link.invoiceId;
+              targetInvoiceId =
+                targetInvoiceId ||
+                link.invoiceId ||
+                (
+                  await tx.invoice.findFirst({
+                    where: {
+                      organizationId: connection.organizationId,
+                      paymentLinkId: link.id,
+                    },
+                    select: { id: true },
+                  })
+                )?.id ||
+                null;
               const applied = Math.min(
                 amountMinorPay,
                 Math.max(0, link.amountMinor - link.amountPaidMinor)

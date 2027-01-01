@@ -63,6 +63,7 @@ export default function PayoutsPage() {
   const [pPurpose, setPPurpose] = useState("vendor_payout");
   const [pOutcome, setPOutcome] = useState<"queued" | "processed" | "failed">("processed");
   const [pRail, setPRail] = useState<"SANDBOX" | "RAZORPAYX" | "STRIPE">("SANDBOX");
+  const [pTdsSection, setPTdsSection] = useState<"NONE" | "194C_1" | "194C_2" | "194J_10" | "194H_5">("NONE");
   const [pRpxAccount, setPRpxAccount] = useState("");
   const [pRpxFundAcct, setPRpxFundAcct] = useState("");
   const [pRawAcctOrVpa, setPRawAcctOrVpa] = useState("");
@@ -123,6 +124,7 @@ export default function PayoutsPage() {
           amountMinor: parseMajorToMinor(pAmt),
           mode: pMode,
           purpose: pPurpose,
+          tdsSection: pTdsSection,
           executionRail: pRail,
           razorpayxAccountNumber: pRail === "RAZORPAYX" ? pRpxAccount.trim() || undefined : undefined,
           razorpayxFundAccountId: pRail === "RAZORPAYX" ? pRpxFundAcct.trim() || undefined : undefined,
@@ -423,20 +425,37 @@ export default function PayoutsPage() {
                 <Label>Purpose</Label>
                 <Input value={pPurpose} onChange={(e) => setPPurpose(e.target.value)} />
               </div>
-              {pRail === "SANDBOX" && (
-                <div className="space-y-1.5">
-                  <Label>Sandbox Outcome</Label>
-                  <Select
-                    value={pOutcome}
-                    onChange={(e) => setPOutcome(e.target.value as "queued" | "processed" | "failed")}
-                  >
-                    <option value="processed">Processed (Instant Demo)</option>
-                    <option value="queued">Queued (Pending)</option>
-                    <option value="failed">Failed (Simulated Error)</option>
-                  </Select>
-                </div>
-              )}
+              <div className="space-y-1.5">
+                <Label>Indian TDS Auto-Withholding</Label>
+                <Select
+                  value={pTdsSection}
+                  onChange={(e) =>
+                    setPTdsSection(
+                      e.target.value as "NONE" | "194C_1" | "194C_2" | "194J_10" | "194H_5"
+                    )
+                  }
+                >
+                  <option value="NONE">No TDS Deduction (0%)</option>
+                  <option value="194C_1">194C Contractor / Karigar (1%)</option>
+                  <option value="194C_2">194C Company Vendor (2%)</option>
+                  <option value="194H_5">194H Commission / Reseller (5%)</option>
+                  <option value="194J_10">194J Stylist / Professional (10%)</option>
+                </Select>
+              </div>
             </div>
+            {pRail === "SANDBOX" && (
+              <div className="space-y-1.5">
+                <Label>Sandbox Outcome</Label>
+                <Select
+                  value={pOutcome}
+                  onChange={(e) => setPOutcome(e.target.value as "queued" | "processed" | "failed")}
+                >
+                  <option value="processed">Processed (Instant Demo)</option>
+                  <option value="queued">Queued (Pending)</option>
+                  <option value="failed">Failed (Simulated Error)</option>
+                </Select>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={() => setPayOpen(false)}>Cancel</Button>
               <Button type="submit" disabled={busy || beneficiaries.length === 0}>Review Payout</Button>

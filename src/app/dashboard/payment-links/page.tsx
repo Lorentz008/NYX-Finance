@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 import { toast } from "sonner";
-import { Plus, Copy, ExternalLink, Link2, Ban, QrCode, Share2, Mail } from "lucide-react";
+import { Plus, Copy, ExternalLink, Link2, Ban, QrCode, Share2, Mail, Code2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -62,6 +62,9 @@ export default function PaymentLinksPage() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [cancelTarget, setCancelTarget] = useState<PaymentLinkRow | null>(null);
   const [qrTarget, setQrTarget] = useState<PaymentLinkRow | null>(null);
+  const [embedTarget, setEmbedTarget] = useState<PaymentLinkRow | null>(null);
+  const [embedBtnLabel, setEmbedBtnLabel] = useState("Pay Securely with NYX");
+  const [embedBtnColor, setEmbedBtnColor] = useState("#635BFF");
 
   const [providerConnectionId, setProviderConnectionId] = useState("");
   const [currency, setCurrency] = useState("USD");
@@ -315,6 +318,17 @@ export default function PaymentLinksPage() {
                           title="Show QR code"
                         >
                           <QrCode className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEmbedBtnLabel(`Pay ${formatMoney(l.amountMinor, l.currency)}`);
+                            setEmbedTarget(l);
+                          }}
+                          title="Embed Buy Button HTML"
+                        >
+                          <Code2 className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -581,6 +595,72 @@ export default function PaymentLinksPage() {
           {qrTarget && (
             <QrCodeVisual title={qrTarget.title} qrPayload={getShareUrl(qrTarget)} />
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(embedTarget)} onOpenChange={(v) => !v && setEmbedTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Embed Buy Button (No-Code HTML)</DialogTitle>
+            <DialogDescription>
+              Paste into Shopify, Webflow, WordPress, or any landing page for instant 0%-fee UPI &amp; multi-gateway checkout.
+            </DialogDescription>
+          </DialogHeader>
+          {embedTarget && (() => {
+            const shareUrl = getShareUrl(embedTarget);
+            const snippet = `<a href="${shareUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;padding:10px 20px;border-radius:8px;background:${embedBtnColor};color:#FFFFFF;font-family:system-ui,-apple-system,sans-serif;font-size:14px;font-weight:600;text-decoration:none;">${embedBtnLabel}</a>`;
+            return (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label>Button Label</Label>
+                    <Input
+                      value={embedBtnLabel}
+                      onChange={(e) => setEmbedBtnLabel(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Brand Accent Hex</Label>
+                    <Input
+                      value={embedBtnColor}
+                      onChange={(e) => setEmbedBtnColor(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-center rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] p-4">
+                  <span
+                    style={{ backgroundColor: embedBtnColor }}
+                    className="inline-flex items-center rounded-lg px-5 py-2.5 text-sm font-semibold text-white"
+                  >
+                    {embedBtnLabel}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  <Label>Copy HTML Snippet</Label>
+                  <textarea
+                    readOnly
+                    rows={4}
+                    value={snippet}
+                    className="w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-2.5 font-mono text-[11px] text-[#172033]"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setEmbedTarget(null)}>
+                    Close
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(snippet);
+                      toast.success("Embed Buy Button HTML copied");
+                    }}
+                  >
+                    <Copy className="mr-1.5 h-3.5 w-3.5" /> Copy HTML
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>

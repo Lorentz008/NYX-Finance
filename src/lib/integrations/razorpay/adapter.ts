@@ -518,6 +518,59 @@ export class RazorpayCollectionAdapter implements ProviderCollectionAdapter {
     return crypto.timingSafeEqual(sigBuf, expBuf);
   }
 
+  async createVirtualAccount(input: {
+    customerName?: string;
+    description: string;
+    referenceId?: string;
+    closeByUnix?: number;
+    amountMinor?: number;
+  }) {
+    const data = await this.request<{
+      id: string;
+      name: string;
+      status: string;
+      receivers?: Array<{
+        id: string;
+        entity: string;
+        name?: string;
+        account_number?: string;
+        ifsc?: string;
+        bank_name?: string;
+        address?: string;
+      }>;
+    }>("/virtual_accounts", {
+      method: "POST",
+      body: JSON.stringify({
+        receivers: { types: ["bank_account", "vpa"] },
+        description: input.description.slice(0, 200),
+        ...(input.closeByUnix ? { close_by: input.closeByUnix } : {}),
+        ...(input.amountMinor ? { amount_expected: input.amountMinor } : {}),
+        notes: {
+          source: "nyx_finance",
+          ...(input.customerName ? { customer_name: input.customerName } : {}),
+          ...(input.referenceId ? { nyx_short_code: input.referenceId } : {}),
+        },
+      }),
+    });
+
+    const bankReceiver = data.receivers?.find((r) => r.entity === "bank_account");
+    const vpaReceiver = data.receivers?.find((r) => r.entity === "vpa");
+    return {
+      virtualAccountId: data.id,
+      status: data.status,
+      bankAccount: bankReceiver
+        ? {
+            accountNumber: bankReceiver.account_number || "",
+            ifsc: bankReceiver.ifsc || "",
+            bankName: bankReceiver.bank_name || "Razorpay Virtual Account",
+            beneficiaryName: bankReceiver.name || input.customerName || "Merchant",
+          }
+        : null,
+      vpaAddress: vpaReceiver?.address || null,
+      rawData: data as unknown as Record<string, unknown>,
+    };
+  }
+
   async submitDisputeEvidence(input: SubmitDisputeEvidenceInput) {
     const data = await this.request<{ id: string; status: string }>(
       `/disputes/${encodeURIComponent(input.providerDisputeId)}/contest`,

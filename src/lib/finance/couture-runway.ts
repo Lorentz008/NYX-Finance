@@ -113,6 +113,8 @@ export interface CoutureRunwayReport {
   marketplaceVolumeMinor: number;
   marketplaceCommissionMinor: number;
   delayedMarketplacePayoutsMinor: number;
+  eligibleWorkingCapitalMinor: number;
+  t0CashUnlockPotentialMinor: number;
   logisticsPackagingBurnMinor: number;
   trueContributionMarginPct: number;
   totalStoreCapexMinor: number;
@@ -638,6 +640,12 @@ export async function computeCoutureRunwayReport(params: {
   const marketplaceCommissionMinor =
     totalResellerCommissionPaidMinor + marketplaceExtCommissionMinor;
 
+  // Conservative Revenue-Based Working Capital benchmark (20% of verified prepaid volume, reduced for disputes)
+  const verifiedPrepaidDenominator = Math.max(upfrontCollectedMinor, prepaidVolumeMinor);
+  const rawWcCapacity = Math.round(verifiedPrepaidDenominator * 0.2);
+  const eligibleWorkingCapitalMinor = Math.max(0, rawWcCapacity - frozenDisputeMinor);
+  const t0CashUnlockPotentialMinor = unremittedCodMinor + delayedMarketplacePayoutsMinor;
+
   const totalRevenueDenominator = Math.max(totalInvoiceBaseMinor, totalTxSuccessBaseMinor);
   const codSharePct =
     totalTxSuccessBaseMinor > 0
@@ -739,6 +747,8 @@ export async function computeCoutureRunwayReport(params: {
     marketplaceVolumeMinor,
     marketplaceCommissionMinor,
     delayedMarketplacePayoutsMinor,
+    eligibleWorkingCapitalMinor,
+    t0CashUnlockPotentialMinor,
     logisticsPackagingBurnMinor,
     trueContributionMarginPct,
     totalStoreCapexMinor,

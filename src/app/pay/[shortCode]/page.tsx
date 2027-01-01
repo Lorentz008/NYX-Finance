@@ -69,6 +69,12 @@ interface PublicLinkData {
     recommendedSplitMinor: number;
     estimatedGatewayFeeSavedMinor: number;
   };
+  railAdvisory?: {
+    hasDegradedGateway: boolean;
+    recommendedFallback: string | null;
+    message: string | null;
+  };
+  hasActivePromos?: boolean;
   branding?: {
     brandDisplayName: string;
     primaryColorHex: string;
@@ -133,6 +139,50 @@ export default function PublicPaymentLinkPage() {
   const [utrMethod, setUtrMethod] = useState<"UPI" | "BANK_TRANSFER">("UPI");
   const [utrSubmitting, setUtrSubmitting] = useState(false);
   const [utrSubmittedId, setUtrSubmittedId] = useState<string | null>(null);
+  const [promoCodeInput, setPromoCodeInput] = useState("");
+  const [promoLoading, setPromoLoading] = useState(false);
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    discountMinor: number;
+    finalAmountMinor: number;
+  } | null>(null);
+
+  async function handleApplyPromo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!link || !promoCodeInput.trim()) return;
+    setPromoLoading(true);
+    try {
+      const res = await fetch(`/api/pay/${shortCode}/promo-rto`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          promoCode: promoCodeInput.trim(),
+          buyerEmail: customerEmail.trim() || undefined,
+          isPrepaid: true,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message || "Could not verify promo code");
+      if (!json.promo?.valid) {
+        toast.error(json.promo?.reason || "Invalid promo code");
+        return;
+      }
+      setAppliedPromo({
+        code: json.promo.code,
+        discountMinor: json.promo.discountMinor,
+        finalAmountMinor: json.promo.finalAmountMinor,
+      });
+      const dec = getCurrencyDecimals(link.currency);
+      setPartialMajor((json.promo.finalAmountMinor / 10 ** dec).toFixed(dec));
+      toast.success(
+        `Promo ${json.promo.code} applied (-${formatMoney(json.promo.discountMinor, link.currency)})`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to apply promo");
+    } finally {
+      setPromoLoading(false);
+    }
+  }
 
   async function loadLink() {
     setLoading(true);
@@ -670,6 +720,37 @@ export default function PublicPaymentLinkPage() {
 
           {payable ? (
             <div className="mt-5 space-y-5">
+              {/* Smart Multi-Gateway Failover Health Notice */}
+              {link.railAdvisory?.hasDegradedGateway && link.railAdvisory.message && (
+                <div className="rounded-xl border border-[#DC4545]/30 bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B]">
+                  <div className="font-semibold">Smart Rail Failover Advisory</div>
+                  <p className="mt-0.5 text-[11px]">{link.railAdvisory.message}</p>
+                </div>
+              )}
+
+              {/* Promo Code & Prepaid Savings */}
+              {link.hasActivePromos && (
+                <form
+                  onSubmit={handleApplyPromo}
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-3 text-xs"
+                >
+                  <Input
+                    value={promoCodeInput}
+                    onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                    placeholder="Enter promo code (e.g. UPI2)"
+                    className="h-8 flex-1 bg-white uppercase"
+                  />
+                  <Button type="submit" size="sm" variant="secondary" disabled={promoLoading}>
+                    {promoLoading ? "Checking..." : "Apply Promo"}
+                  </Button>
+                  {appliedPromo && (
+                    <div className="w-full text-[11px] font-medium text-[#16A36A]">
+                      Applied {appliedPromo.code}: saved {formatMoney(appliedPromo.discountMinor, link.currency)} (payable {formatMoney(appliedPromo.finalAmountMinor, link.currency)})
+                    </div>
+                  )}
+                </form>
+              )}
+
               {/* Live Embedded Stripe PaymentElement (Cards / Apple Pay / Google Pay / Link) */}
               {link.stripeCheckout?.available && (
                 <div className="space-y-3 rounded-xl border border-[#635BFF]/30 bg-[#EEF2FF]/60 p-4">
