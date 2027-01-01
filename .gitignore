@@ -42,3 +42,6 @@ apps/mobile/android/
 *.log
 .DS_Store
 .vercel
+
+# Local DB dumps
+backups/

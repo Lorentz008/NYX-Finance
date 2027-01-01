@@ -27,8 +27,39 @@ function isDefaultPlatformHost(host: string): boolean {
   return false;
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function requestHost(req: NextRequest): string {
+  return normalizeHost(req.headers.get("x-forwarded-host") || req.headers.get("host"));
+}
+
+// Defense-in-depth for cookie-authenticated mutations: browsers send Origin on cross-site POSTs.
+// Bearer/API-key clients (mobile, server-to-server) don't rely on cookies and may omit Origin.
+function hasValidMutationOrigin(req: NextRequest): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return true; // SameSite=Lax cookie already blocks cross-site sends; native clients omit Origin
+  try {
+    return normalizeHost(new URL(origin).host) === requestHost(req);
+  } catch {
+    return false;
+  }
+}
+
 export function middleware(req: NextRequest) {
-  const host = normalizeHost(req.headers.get("x-forwarded-host") || req.headers.get("host"));
+  const { pathname } = req.nextUrl;
+
+  if (
+    pathname.startsWith("/api/") &&
+    MUTATING_METHODS.has(req.method) &&
+    !hasValidMutationOrigin(req)
+  ) {
+    return NextResponse.json(
+      { error: "CROSS_ORIGIN_MUTATION_REJECTED" },
+      { status: 403 }
+    );
+  }
+
+  const host = requestHost(req);
   if (isDefaultPlatformHost(host)) {
     return NextResponse.next();
   }

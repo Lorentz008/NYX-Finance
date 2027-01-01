@@ -2,6 +2,8 @@
 
 Last Updated: All 8 Phases Complete & Verified (Production & Store Readiness)
 
+> Note (2027-01): "Complete" here reflects feature implementation, not live verification. Live payment flows (Stripe/Razorpay/PayPal in LIVE mode), production cron, backups, and alerting require real credentials and environment provisioning — see [DEPLOYMENT.md](DEPLOYMENT.md) and [BACKUPS.md](BACKUPS.md). Until those are exercised against production, treat store-readiness claims as unverified.
+
 ## Phase 0 — Audit & Architecture Blueprint
 - [x] Inspected existing repository, 27 Prisma models, Razorpay engine, auth, and security controls
 - [x] Published master architecture blueprint at [docs/NYX_PRODUCT_AUDIT.md](file:///Users/utkarsh/NYX/docs/NYX_PRODUCT_AUDIT.md)

@@ -6,6 +6,18 @@ export default defineConfig({
     environment: "node",
     globals: true,
     include: ["tests/**/*.test.ts"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary", "lcov"],
+      include: ["src/lib/**", "src/app/api/**"],
+      thresholds: {
+        // Ratchet: locked at the 2027-01 baseline (63/54/78); raise as coverage grows.
+        lines: 60,
+        functions: 75,
+        statements: 60,
+        branches: 50,
+      },
+    },
   },
   resolve: {
     alias: {

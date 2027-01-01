@@ -119,8 +119,8 @@ jobs:
       - name: Apply migrations
         run: npx prisma migrate deploy
 
-      - name: Run tests
-        run: pnpm test
+      - name: Run tests with coverage gate
+        run: pnpm test:coverage
 
   build:
     name: Build
@@ -164,6 +164,85 @@ jobs:
         env:
           EXPO_PUBLIC_API_URL: "http://localhost:3000"
           EXPO_NO_TELEMETRY: "1"
+
+  audit:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit production dependencies (high/critical)
+        run: pnpm audit --prod --audit-level=high
+
+  e2e:
+    name: E2E Smoke
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: nyx
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: "postgresql://postgres:password@localhost:5432/nyx?schema=public"
+      NEXTAUTH_SECRET: "ci-test-nextauth-secret-32-characters-min"
+      NEXTAUTH_URL: "http://127.0.0.1:3100"
+      MOBILE_JWT_SECRET: "ci-test-mobile-secret-32-characters-min"
+      CREDENTIAL_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      CRON_SECRET: "ci-test-cron-secret-16chars"
+      NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3100"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm db:generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Install Playwright Chrome
+        run: pnpm exec playwright install --with-deps chrome
+
+      - name: Run e2e smoke tests
+        run: pnpm test:e2e
 
   validate-prisma:
     name: Validate Prisma

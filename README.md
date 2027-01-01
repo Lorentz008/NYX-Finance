@@ -55,6 +55,8 @@ pnpm dev
 
 Visit `http://localhost:3000/login` and sign in with **Demo Owner** (`demo@nyxpay.dev` / `NyxDemo2026!`) or create a new global workspace at `/signup`.
 
+> ⚠️ The demo credentials above are for local development only. Never seed demo data (`prisma/seed.ts`) or enable `NEXT_PUBLIC_DEMO_MODE` in a production deployment, and never reuse this password anywhere real.
+
 ---
 
 ## Verification Commands

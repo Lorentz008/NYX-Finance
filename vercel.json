@@ -3,11 +3,5 @@
   "framework": "nextjs",
   "buildCommand": "npx prisma generate && pnpm build",
   "installCommand": "pnpm install",
-  "regions": ["bom1"],
-  "crons": [
-    {
-      "path": "/api/cron/process",
-      "schedule": "0 2 * * *"
-    }
-  ]
+  "regions": ["bom1"]
 }

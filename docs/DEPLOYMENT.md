@@ -5,7 +5,9 @@
 - **Database**: Managed PostgreSQL 16 (Neon, Supabase, or AWS RDS) with PgBouncer connection pooling
 - **Distributed Rate Limiting**: Upstash Redis REST (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`)
 - **Persistent Object Storage**: Cloudflare R2, AWS S3, or Supabase Storage (`OBJECT_STORAGE_*`) for expense receipts
-- **Background Worker / Cron**: Scheduled `/api/cron/process` triggered by Vercel Cron (`vercel.json`) or external scheduler using `CRON_SECRET`
+- **Background Worker / Cron**: Scheduled `/api/cron/process` triggered by the GitHub Actions workflow (`.github/workflows/nyx-cron.yml`, every 15 min) using `CRON_SECRET` — the single scheduler; do not also configure a Vercel Cron for the same path
+- **Error Alerting**: `ALERT_WEBHOOK_URL` (Slack/Discord/PagerDuty-compatible HTTPS webhook) — unhandled request errors (via `src/instrumentation.ts`) and operational alerts are POSTed here; unset means alerts are dropped with a log line
+- **Backups**: `scripts/backup-db.sh` (pg_dump custom format) — see [docs/BACKUPS.md](BACKUPS.md)
 - **Mobile Apps (iOS & Android)**: Expo React Native (`apps/mobile`) distributed via EAS Build & Submit
 - **Optional Transactional Email**: Resend (`RESEND_API_KEY`) for verification, password resets & invoices
 - **Optional SaaS Subscriptions**: Stripe Billing (`STRIPE_SECRET_KEY`, `STRIPE_PRICE_*_MONTHLY`, `STRIPE_BILLING_WEBHOOK_SECRET`)
@@ -35,6 +37,7 @@ Set the following server-side secrets in your hosting environment (never place s
 - `NEXT_PUBLIC_DEMO_MODE` — `"false"` in production (or `"true"` on a demo sandbox deployment)
 
 ### Optional Integrations
+- `ALERT_WEBHOOK_URL` — Recommended HTTPS webhook for error/operational alerts (see above)
 - `RATE_LIMIT_REDIS_KEY_PREFIX` — Namespace prefix (default `"nyx"`)
 - `RESEND_API_KEY`, `EMAIL_FROM` — Recommended for transactional auth & invoice emails
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` — Optional Google OAuth sign-in
