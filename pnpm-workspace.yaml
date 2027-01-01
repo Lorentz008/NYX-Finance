@@ -7,5 +7,5 @@ allowBuilds:
 overrides:
   sharp: ">=0.35.5"
   postcss: ">=8.5.18"
-  effect: ">=3.22.1"
+  effect: ">=3.22.1 <4.0.0"
   deepmerge-ts: ">=8.0.0"
