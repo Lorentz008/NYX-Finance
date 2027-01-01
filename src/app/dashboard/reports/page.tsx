@@ -120,11 +120,27 @@ const REPORT_TYPES = [
     supportsWindow: true,
   },
   {
+    type: "accounting_tally_xml",
+    title: "TallyPrime Native XML Vouchers",
+    desc: "Official Tally ENVELOPE XML import file (Receipt & Payment vouchers) ready for Gateway of Tally → Import → Vouchers.",
+    icon: BookOpen,
+    supportsWindow: true,
+    directExt: "xml" as const,
+  },
+  {
     type: "accounting_gst_summary",
     title: "GST & Indirect Tax Register",
     desc: "GSTR-1 / Tax summary across issued invoices (output tax, customer GSTIN/Tax ID) and expense input tax credits.",
     icon: BookOpen,
     supportsWindow: true,
+  },
+  {
+    type: "gst_einvoice_json",
+    title: "NIC GST e-Invoice IRP JSON (v1.03)",
+    desc: "Indian GST Portal IRP v1.03 e-Invoice JSON batch with CGST/SGST vs IGST split, Seller/Buyer GSTINs, HSN & ValDtls.",
+    icon: BookOpen,
+    supportsWindow: true,
+    directExt: "json" as const,
   },
 ];
 
@@ -177,20 +193,32 @@ export default function ReportsPage() {
                 <p className="mt-1 text-xs leading-relaxed text-[#64748B]">{r.desc}</p>
               </div>
               <div className="mt-5 flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => triggerDownload(r.type, "csv", r.supportsWindow)}
-                >
-                  <Download className="h-3.5 w-3.5" /> CSV
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => triggerDownload(r.type, "excel", r.supportsWindow)}
-                >
-                  <Download className="h-3.5 w-3.5" /> Excel-Compatible
-                </Button>
+                {"directExt" in r && r.directExt ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => triggerDownload(r.type, "csv", r.supportsWindow)}
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download {r.directExt.toUpperCase()}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => triggerDownload(r.type, "csv", r.supportsWindow)}
+                    >
+                      <Download className="h-3.5 w-3.5" /> CSV
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => triggerDownload(r.type, "excel", r.supportsWindow)}
+                    >
+                      <Download className="h-3.5 w-3.5" /> Excel-Compatible
+                    </Button>
+                  </>
+                )}
               </div>
             </CardContent>
           </Card>

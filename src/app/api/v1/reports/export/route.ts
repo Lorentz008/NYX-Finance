@@ -10,6 +10,10 @@ import {
   computeFinancialIntelligence,
   resolveFinOpsDateWindow,
 } from "@/lib/finance/intelligence";
+import {
+  buildGstEInvoiceJsonPayload,
+  buildTallyPrimeEnvelopeXml,
+} from "@/lib/accounting/indian-exports";
 import { incrementUsageMetric } from "@/lib/billing/entitlements";
 
 function formatMinorPlainDecimal(amountMinor: number, currency: string): string {
@@ -399,7 +403,9 @@ export async function GET(req: NextRequest) {
       type === "accounting_xero" ||
       type === "accounting_zoho" ||
       type === "accounting_tally" ||
-      type === "accounting_gst_summary"
+      type === "accounting_tally_xml" ||
+      type === "accounting_gst_summary" ||
+      type === "gst_einvoice_json"
     ) {
       const win = resolveFinOpsDateWindow(range, startDateParam, endDateParam);
       const dateWhere =
@@ -618,6 +624,95 @@ export async function GET(req: NextRequest) {
           ["Voucher Date", "Voucher Type", "Ledger Name", "Debit", "Credit", "Currency", "Narration"],
           rows
         );
+      }
+
+      if (type === "accounting_tally_xml") {
+        const xml = buildTallyPrimeEnvelopeXml({
+          companyName: ctx.organization.legalName || ctx.organization.name,
+          transactions: txRows.map((t) => ({
+            id: t.id,
+            provider: t.provider,
+            transactionType: t.transactionType,
+            status: t.status,
+            externalTransactionId: t.externalTransactionId,
+            externalPayoutRef: t.externalPayoutRef,
+            netAmountMinor: t.netAmountMinor,
+            currency: t.currency,
+            transactionDate: t.transactionDate,
+            customerName: t.customer?.name || null,
+          })),
+          expenses: expenseRows.map((e) => ({
+            id: e.id,
+            vendor: e.vendor,
+            category: e.category,
+            amountMinor: e.amountMinor,
+            currency: e.currency,
+            expenseDate: e.expenseDate,
+            description: e.description,
+          })),
+        });
+        await incrementUsageMetric(orgId, "csv_exports");
+        return new NextResponse(xml, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/xml; charset=utf-8",
+            "Content-Disposition": `attachment; filename="nyx-tally-vouchers-${dateStamp}.xml"`,
+          },
+        });
+      }
+
+      if (type === "gst_einvoice_json") {
+        const invoicesForIrp = await prisma.invoice.findMany({
+          where: {
+            organizationId: orgId,
+            invoiceStatus: { notIn: ["DRAFT", "CANCELLED"] },
+            ...(dateWhere ? { issueDate: dateWhere } : {}),
+          },
+          include: {
+            customer: {
+              select: { name: true, email: true, taxId: true, billingAddress: true },
+            },
+            items: {
+              select: {
+                description: true,
+                quantityMilli: true,
+                unitPriceMinor: true,
+                discountMinor: true,
+                taxRateBps: true,
+                taxMinor: true,
+                lineTotalMinor: true,
+              },
+            },
+          },
+          orderBy: { issueDate: "asc" },
+          take: 5000,
+        });
+        const addrObj =
+          ctx.organization.address &&
+          typeof ctx.organization.address === "object" &&
+          !Array.isArray(ctx.organization.address)
+            ? (ctx.organization.address as Record<string, unknown>)
+            : {};
+        const jsonPayload = buildGstEInvoiceJsonPayload({
+          seller: {
+            legalName: ctx.organization.legalName || ctx.organization.name,
+            tradeName: ctx.organization.name,
+            gstin: ctx.organization.gstin || ctx.organization.taxIdValue,
+            addressLine1: typeof addrObj.line1 === "string" ? addrObj.line1 : null,
+            city: typeof addrObj.city === "string" ? addrObj.city : null,
+            postalCode: typeof addrObj.postalCode === "string" ? addrObj.postalCode : null,
+            email: ctx.organization.supportEmail,
+          },
+          invoices: invoicesForIrp,
+        });
+        await incrementUsageMetric(orgId, "csv_exports");
+        return new NextResponse(JSON.stringify(jsonPayload, null, 2), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Disposition": `attachment; filename="nyx-gst-einvoice-irp-${dateStamp}.json"`,
+          },
+        });
       }
     } else {
       baseName = "nyx-report";

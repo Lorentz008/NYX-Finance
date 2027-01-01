@@ -14,6 +14,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ReceivingBankCard } from "@/components/dashboard/receiving-bank-card";
 import { WhitelabelBrandingCard } from "@/components/dashboard/whitelabel-branding-card";
 import { TwoFactorCard } from "@/components/dashboard/two-factor-card";
+import { OpsDiagnosticsCard } from "@/components/dashboard/ops-diagnostics-card";
 
 interface OrgProfileResponse {
   organization: {
@@ -281,6 +282,7 @@ export default function SettingsPage() {
       <ReceivingBankCard />
       <WhitelabelBrandingCard />
       <TwoFactorCard />
+      <OpsDiagnosticsCard />
 
       {capData && capData.environmentValid === false && (capData.environmentIssues?.length ?? 0) > 0 && (
         <Card>
