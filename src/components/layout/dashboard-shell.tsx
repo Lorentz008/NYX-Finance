@@ -128,7 +128,7 @@ const EXTRA_PALETTE_SHORTCUTS = [
   { href: "/dashboard/onboarding", label: "Business Onboarding", group: "Workspace" },
   { href: "/dashboard/transactions", label: "Gateway Transactions Ledger", group: "Sandbox" },
   { href: "/dashboard/orders", label: "Gateway Orders", group: "Sandbox" },
-  { href: "/dashboard/payouts", label: "Payouts (Sandbox)", group: "Sandbox" },
+  { href: "/dashboard/payouts", label: "Payouts", group: "Money" },
   { href: "/dashboard/disputes", label: "Disputes", group: "Money" },
   { href: "/dashboard/developers", label: "Developer Hub", group: "Developers" },
   { href: "/dashboard/api-keys", label: "API Keys", group: "Developers" },

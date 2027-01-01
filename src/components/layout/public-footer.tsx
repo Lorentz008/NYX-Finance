@@ -45,6 +45,10 @@ export function PublicFooter() {
               <li><Link href="/security" className="hover:text-[#172033]">Security</Link></li>
               <li><Link href="/privacy" className="hover:text-[#172033]">Privacy Policy</Link></li>
               <li><Link href="/terms" className="hover:text-[#172033]">Terms of Service</Link></li>
+              <li><Link href="/cookies" className="hover:text-[#172033]">Cookie Policy</Link></li>
+              <li><Link href="/refund" className="hover:text-[#172033]">Refund Policy</Link></li>
+              <li><Link href="/dpa" className="hover:text-[#172033]">Data Processing</Link></li>
+              <li><Link href="/support" className="hover:text-[#172033]">Support</Link></li>
               <li><Link href="/contact" className="hover:text-[#172033]">Contact Sales</Link></li>
             </ul>
           </div>

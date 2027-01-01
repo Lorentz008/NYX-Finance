@@ -2,6 +2,8 @@
 
 This guide covers building, signing, and submitting the native **NYX Finance** companion app located in `apps/mobile` using Expo Application Services (**EAS**).
 
+> **Scope — collect-only companion.** The mobile app is a ~15–20% feature-parity companion to the web dashboard: sign-in, push notifications, and data collection/field workflows. It is NOT a replacement for the web dashboard (invoicing, payouts, GST export, bridal couture, admin console, etc. are web-only). Market it as a companion; do not claim full parity until `apps/mobile` reaches feature parity.
+
 ---
 
 ## 1. Prerequisites

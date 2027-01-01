@@ -11,10 +11,11 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "rm -rf .next-e2e && pnpm exec next dev -p 3100 -H 127.0.0.1",
+    // Production build: next dev needs 'unsafe-eval', which the CSP forbids.
+    command: "rm -rf .next-e2e && pnpm exec next build && pnpm exec next start -p 3100 -H 127.0.0.1",
     url: "http://127.0.0.1:3100/",
     reuseExistingServer: false,
-    timeout: 90_000,
+    timeout: 300_000,
     env: {
       NEXTAUTH_URL: "http://127.0.0.1:3100",
       NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3100",

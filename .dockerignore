@@ -1,0 +1,14 @@
+.git
+.next
+node_modules
+coverage
+backups
+.env
+.env.*
+!.env.example
+.vercel
+.claude
+*.md
+!README.md
+apps/mobile/node_modules
+packages/*/node_modules

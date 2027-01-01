@@ -9,6 +9,37 @@
 
 ---
 
+## Environment Variables
+
+Copy `.env.example` to `.env` for local development; every variable is documented there. Key variables for production:
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Yes | PostgreSQL 16 connection string |
+| `NEXTAUTH_SECRET` | Yes | NextAuth session signing secret |
+| `NEXTAUTH_URL` / `NEXT_PUBLIC_APP_URL` | Yes | Canonical app URL |
+| `CREDENTIAL_ENCRYPTION_KEY` | Yes | AES-256-GCM key for stored provider credentials |
+| `CREDENTIAL_ENCRYPTION_PREVIOUS_KEY` | Rotation only | Previous key during credential-key rotation |
+| `CRON_SECRET` | Yes | Bearer token for `/api/cron/process` (GitHub Actions `nyx-cron.yml`) |
+| `MOBILE_JWT_SECRET` | Yes | Signs mobile session tokens |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Recommended | Transactional email delivery |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Recommended (required for prod rate limiting) | Distributed rate limiting |
+| `STRIPE_SECRET_KEY`, `STRIPE_BILLING_WEBHOOK_SECRET`, `STRIPE_PRICE_*` | Optional | SaaS plan billing |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Per-tenant | Set via dashboard credential vault, not env |
+| `RATE_LIMIT_REDIS_KEY_PREFIX` | Optional | Redis key namespace (default `nyx`) |
+| `NYX_WEBHOOK_SECRET` | Optional | Fallback webhook signing secret |
+| `NYX_PLAN_OVERRIDES_JSON` | Optional | Runtime SaaS pricing/quota overrides |
+| `ENABLE_EXPO_PUSH` | Optional | `"true"` forwards push alerts to Expo |
+| `TRUSTED_PROXY_PROVIDER` | Optional | Trusted proxy for client-IP resolution |
+| `ALERT_WEBHOOK_URL` | Optional | HTTPS webhook for operational alerts |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional | Google OAuth |
+| `NEXT_PUBLIC_DEMO_MODE` | Never in prod | Demo-mode toggle; must be unset/false in production |
+| `VERCEL_OIDC_TOKEN` | CI/deploy | Present in `.env.local` on some machines — rotate if exposed |
+
+Full details: [Production Deployment Guide](docs/DEPLOYMENT.md) and [Database Setup](docs/DATABASE_SETUP.md).
+
+---
+
 ## Documentation Suite
 
 - [Product Audit & Architecture Blueprint](docs/NYX_PRODUCT_AUDIT.md)

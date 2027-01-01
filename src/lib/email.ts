@@ -4,6 +4,7 @@ export async function sendTransactionalEmail(params: {
   to: string;
   subject: string;
   html: string;
+  text?: string;
   previewUrl?: string;
   fromOverride?: string | null;
   replyTo?: string | null;
@@ -33,6 +34,7 @@ export async function sendTransactionalEmail(params: {
         ...(params.replyTo?.trim() ? { reply_to: params.replyTo.trim() } : {}),
         subject: params.subject,
         html: params.html,
+        ...(params.text ? { text: params.text } : {}),
       }),
       signal: AbortSignal.timeout(6000),
     });

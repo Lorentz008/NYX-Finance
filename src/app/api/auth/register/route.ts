@@ -8,6 +8,7 @@ import { getClientIp, handleApiError } from "@/lib/api-utils";
 import { provisionDemoOrganization } from "@/lib/demo-seed";
 import { sha256Hex } from "@/lib/crypto";
 import { sendTransactionalEmail } from "@/lib/email";
+import { welcomeEmail } from "@/lib/email-templates";
 import { activatePendingInvites } from "@/lib/auth";
 
 const registerSchema = z.object({
@@ -117,6 +118,9 @@ export async function POST(req: NextRequest) {
       html: `<p>Welcome to NYX. Verify your email address by visiting <a href="${verifyUrl}">${verifyUrl}</a>.</p>`,
       previewUrl: verifyUrl,
     });
+
+    const welcome = welcomeEmail(user.name, `${appUrl}/dashboard`);
+    await sendTransactionalEmail({ to: user.email, ...welcome });
 
     return NextResponse.json(
       {

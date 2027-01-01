@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Download, Save, ShieldAlert, Smartphone, Trash2 } from "lucide-react";
+import { Download, Save, ScrollText, ShieldAlert, Smartphone, Trash2 } from "lucide-react";
 import { SUPPORTED_CURRENCIES } from "@nyx/financial-core";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -73,6 +73,25 @@ export default function SettingsPage() {
     queryFn: async () => {
       const res = await fetch("/api/v1/auth/sessions");
       if (!res.ok) return { sessions: [], pushDevicesCount: 0 };
+      return res.json();
+    },
+  });
+
+  const { data: auditData } = useQuery<{
+    logs: Array<{
+      id: string;
+      action: string;
+      resourceType: string;
+      resourceId: string | null;
+      actorEmail: string | null;
+      ipAddress: string | null;
+      createdAt: string;
+    }>;
+  }>({
+    queryKey: ["audit-logs"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/audit-logs");
+      if (!res.ok) return { logs: [] };
       return res.json();
     },
   });
@@ -372,6 +391,52 @@ export default function SettingsPage() {
                   </Button>
                 </div>
               ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ScrollText className="h-4 w-4 text-[#635BFF]" /> Audit Log
+          </CardTitle>
+          <CardDescription>
+            The 100 most recent security-relevant events for your organization (newest first).
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {(auditData?.logs.length ?? 0) === 0 ? (
+            <p className="text-xs text-[#64748B]">No audit events recorded yet.</p>
+          ) : (
+            <div className="max-h-96 overflow-auto rounded-lg border border-[#E5E7EB]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F7F8FA] text-[#64748B]">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">When</th>
+                    <th className="px-3 py-2 font-medium">Action</th>
+                    <th className="px-3 py-2 font-medium">Resource</th>
+                    <th className="px-3 py-2 font-medium">Actor</th>
+                    <th className="px-3 py-2 font-medium">IP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditData!.logs.map((log) => (
+                    <tr key={log.id} className="border-t border-[#E5E7EB]">
+                      <td className="whitespace-nowrap px-3 py-2 text-[#475569]">
+                        {new Date(log.createdAt).toLocaleString()}
+                      </td>
+                      <td className="px-3 py-2 font-medium text-[#172033]">{log.action}</td>
+                      <td className="px-3 py-2 text-[#475569]">
+                        {log.resourceType}
+                        {log.resourceId ? ` · ${log.resourceId.slice(0, 8)}` : ""}
+                      </td>
+                      <td className="px-3 py-2 text-[#475569]">{log.actorEmail ?? "—"}</td>
+                      <td className="px-3 py-2 text-[#64748B]">{log.ipAddress ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </CardContent>
