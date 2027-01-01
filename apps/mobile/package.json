@@ -11,7 +11,7 @@
     "lint": "expo lint"
   },
   "dependencies": {
-    "@expo/vector-icons": "~14.0.4",
+    "@expo/vector-icons": "~15.1.1",
     "@nyx/api-client": "file:../../packages/api-client",
     "@nyx/financial-core": "file:../../packages/financial-core",
     "@nyx/shared-types": "file:../../packages/shared-types",
