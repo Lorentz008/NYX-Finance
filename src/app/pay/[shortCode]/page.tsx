@@ -855,17 +855,37 @@ export default function PublicPaymentLinkPage() {
                     Pay Directly to {link.organization.name}
                   </div>
 
-                  {link.allowPartial && link.receivingChannels?.upiVpa && (
-                    <div className="space-y-1">
-                      <Label htmlFor="upiPartialAmt">UPI / Partial Milestone Amount ({link.currency})</Label>
-                      <Input
-                        id="upiPartialAmt"
-                        value={partialMajor}
-                        onChange={(e) => setPartialMajor(e.target.value)}
-                        className="bg-white"
-                      />
-                    </div>
-                  )}
+                  {link.allowPartial && link.receivingChannels?.upiVpa && (() => {
+                    let parsedTrancheMinor = 0;
+                    try {
+                      parsedTrancheMinor = parseMajorToMinor(partialMajor, link.currency);
+                    } catch {
+                      parsedTrancheMinor = 0;
+                    }
+                    return (
+                      <div className="space-y-1">
+                        <Label htmlFor="upiPartialAmt">UPI / Partial Milestone Amount ({link.currency})</Label>
+                        <Input
+                          id="upiPartialAmt"
+                          value={partialMajor}
+                          onChange={(e) => setPartialMajor(e.target.value)}
+                          className="bg-white"
+                        />
+                        {parsedTrancheMinor > remainingMinor && (
+                          <p className="text-[11px] text-[#DC4545]">
+                            Entered amount exceeds remaining balance ({formatMoney(remainingMinor, link.currency)}).
+                          </p>
+                        )}
+                        {link.currency.toUpperCase() === "INR" &&
+                          parsedTrancheMinor > 10_000_000 &&
+                          parsedTrancheMinor <= remainingMinor && (
+                            <p className="text-[11px] text-[#D97706]">
+                              Exceeds standard ₹1,00,000 daily UPI limit — use a ≤ ₹95,000 tranche or Bank NEFT/RTGS below.
+                            </p>
+                          )}
+                      </div>
+                    );
+                  })()}
 
                   {effectiveUpiUri && (
                     <div className="space-y-3 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-4">

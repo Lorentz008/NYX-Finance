@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatMoney, parseMajorToMinor } from "@/lib/money";
 import { formatDate, formatPaymentMethod } from "@/lib/utils";
+import { useActiveOrganization } from "@/lib/hooks/use-active-organization";
 
 interface RefundRow {
   id: string;
@@ -51,11 +52,34 @@ interface RefundablePayment {
   customer: { name: string } | null;
 }
 
+interface UnifiedRefundableTx {
+  id: string;
+  provider: string;
+  transactionType: string;
+  externalTransactionId: string;
+  grossAmountMinor: number;
+  currency: string;
+  paymentMethod: string;
+  providerConnectionId: string | null;
+  customer: { name: string } | null;
+}
+
+type UnifiedRefundOption = {
+  key: string;
+  kind: "payment" | "external";
+  targetId: string;
+  label: string;
+  balanceMinor: number;
+  currency: string;
+  method: string;
+};
+
 export default function RefundsPage() {
   const queryClient = useQueryClient();
+  const activeOrg = useActiveOrganization();
   const [open, setOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [selectedPaymentId, setSelectedPaymentId] = useState("");
+  const [selectedKey, setSelectedKey] = useState("");
   const [amountMajor, setAmountMajor] = useState("");
   const [reason, setReason] = useState("Requested by customer");
   const [speed, setSpeed] = useState<"normal" | "instant">("normal");
@@ -84,32 +108,58 @@ export default function RefundsPage() {
     queryFn: async () => (await fetch("/api/v1/payments?status=CAPTURED&limit=50")).json(),
   });
 
+  const { data: unifiedData } = useQuery<{ transactions: UnifiedRefundableTx[] }>({
+    queryKey: ["refundable-unified-payments"],
+    queryFn: async () => (await fetch("/api/v1/payments/unified?status=SUCCESSFUL&limit=50")).json(),
+  });
+
   const refunds = data?.refunds ?? [];
-  const refundable = (paymentsData?.payments ?? []).filter(
-    (p) => p.amountMinor - p.refundedMinor > 0
-  );
-  const selectedPayment = refundable.find((p) => p.id === (selectedPaymentId || refundable[0]?.id));
+  const refundOptions: UnifiedRefundOption[] = [
+    ...(paymentsData?.payments ?? [])
+      .filter((p) => p.amountMinor - p.refundedMinor > 0)
+      .map((p) => ({
+        key: `pmt:${p.id}`,
+        kind: "payment" as const,
+        targetId: p.id,
+        label: `${p.customer?.name || "Guest"} — Balance ${formatMoney(p.amountMinor - p.refundedMinor, p.currency)} (${p.id.slice(0, 8)})`,
+        balanceMinor: p.amountMinor - p.refundedMinor,
+        currency: p.currency,
+        method: p.method || "CARD_CREDIT",
+      })),
+    ...(unifiedData?.transactions ?? [])
+      .filter((t) => t.transactionType === "PAYMENT" && Boolean(t.providerConnectionId))
+      .map((t) => ({
+        key: `ext:${t.id}`,
+        kind: "external" as const,
+        targetId: t.id,
+        label: `${t.customer?.name || t.provider.toUpperCase()} — ${formatMoney(t.grossAmountMinor, t.currency)} (${t.externalTransactionId.slice(0, 12)})`,
+        balanceMinor: t.grossAmountMinor,
+        currency: t.currency,
+        method: t.paymentMethod || "CARD_CREDIT",
+      })),
+  ];
+
+  const selectedOption = refundOptions.find((o) => o.key === (selectedKey || refundOptions[0]?.key));
   const selectedRefundMinor = (() => {
-    if (!selectedPayment) return 0;
-    if (!amountMajor.trim()) return Math.max(0, selectedPayment.amountMinor - selectedPayment.refundedMinor);
+    if (!selectedOption) return 0;
+    if (!amountMajor.trim()) return Math.max(0, selectedOption.balanceMinor);
     try {
-      return parseMajorToMinor(amountMajor, selectedPayment.currency);
+      return parseMajorToMinor(amountMajor, selectedOption.currency);
     } catch {
       return 0;
     }
   })();
   const estimatedSunkFeeMinor =
-    selectedPayment && selectedPayment.method !== "UPI"
+    selectedOption && selectedOption.method !== "UPI"
       ? Math.round(selectedRefundMinor * 0.0236)
       : 0;
 
   async function executeRefund() {
-    const targetId = selectedPaymentId || refundable[0]?.id;
-    if (!targetId) return;
+    if (!selectedOption) return;
     setBusy(true);
     try {
       const amountMinor = amountMajor
-        ? parseMajorToMinor(amountMajor, selectedPayment?.currency || "INR")
+        ? parseMajorToMinor(amountMajor, selectedOption.currency || "INR")
         : undefined;
       const res = await fetch("/api/v1/refunds", {
         method: "POST",
@@ -118,7 +168,9 @@ export default function RefundsPage() {
           "Idempotency-Key": `rfnd_${Date.now()}`,
         },
         body: JSON.stringify({
-          paymentId: targetId,
+          ...(selectedOption.kind === "payment"
+            ? { paymentId: selectedOption.targetId }
+            : { externalTransactionId: selectedOption.targetId }),
           amountMinor,
           reason,
           speed,
@@ -126,12 +178,17 @@ export default function RefundsPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error?.message || "Refund failed");
-      toast.success("Simulated refund processed");
+      toast.success(
+        selectedOption.kind === "external" || activeOrg?.mode === "LIVE"
+          ? "Refund processed"
+          : "Simulated refund processed"
+      );
       setConfirmOpen(false);
       setOpen(false);
       setAmountMajor("");
       queryClient.invalidateQueries({ queryKey: ["refunds"] });
       queryClient.invalidateQueries({ queryKey: ["refundable-payments"] });
+      queryClient.invalidateQueries({ queryKey: ["refundable-unified-payments"] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error issuing refund");
     } finally {
@@ -147,7 +204,7 @@ export default function RefundsPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[#172033]">Refunds</h1>
           <p className="text-xs text-[#64748B]">
-            Process full or partial refunds in test sandbox mode with idempotency protection.
+            Process full or partial refunds across connected gateways and checkout payments with idempotency protection.
           </p>
         </div>
         <div className="flex gap-2">
@@ -156,7 +213,7 @@ export default function RefundsPage() {
               <Download className="h-3.5 w-3.5" /> Export CSV
             </a>
           </Button>
-          <Button size="sm" onClick={() => setOpen(true)} disabled={refundable.length === 0}>
+          <Button size="sm" onClick={() => setOpen(true)} disabled={refundOptions.length === 0}>
             <Plus className="h-3.5 w-3.5" /> Issue refund
           </Button>
         </div>
@@ -270,7 +327,11 @@ export default function RefundsPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Issue Simulated Refund</DialogTitle>
+            <DialogTitle>
+              {selectedOption?.kind === "external" || activeOrg?.mode === "LIVE"
+                ? "Issue Gateway Refund"
+                : "Issue Refund"}
+            </DialogTitle>
             <DialogDescription>
               Leave amount blank for a full refund, or specify a partial amount.
             </DialogDescription>
@@ -285,13 +346,12 @@ export default function RefundsPage() {
             <div className="space-y-1.5">
               <Label>Captured Payment</Label>
               <Select
-                value={selectedPaymentId || refundable[0]?.id || ""}
-                onChange={(e) => setSelectedPaymentId(e.target.value)}
+                value={selectedKey || refundOptions[0]?.key || ""}
+                onChange={(e) => setSelectedKey(e.target.value)}
               >
-                {refundable.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.customer?.name || "Guest"} — Balance{" "}
-                    {formatMoney(p.amountMinor - p.refundedMinor, p.currency)} ({p.id.slice(0, 8)})
+                {refundOptions.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
                   </option>
                 ))}
               </Select>
@@ -311,8 +371,8 @@ export default function RefundsPage() {
                   value={speed}
                   onChange={(e) => setSpeed(e.target.value as "normal" | "instant")}
                 >
-                  <option value="normal">Normal (Demo)</option>
-                  <option value="instant">Instant (Demo)</option>
+                  <option value="normal">Normal</option>
+                  <option value="instant">Instant</option>
                 </Select>
               </div>
             </div>
@@ -320,12 +380,12 @@ export default function RefundsPage() {
               <Label>Reason</Label>
               <Input value={reason} onChange={(e) => setReason(e.target.value)} />
             </div>
-            {selectedPayment && selectedRefundMinor > 0 && (
+            {selectedOption && selectedRefundMinor > 0 && (
               <div className="rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] p-3 text-[11px] text-[#92400E]">
                 <strong>Non-Refundable Gateway Fee Alert:</strong> Refunding{" "}
-                {formatMoney(selectedRefundMinor, selectedPayment.currency)} via{" "}
-                {formatPaymentMethod(selectedPayment.method || "CARD_CREDIT")} permanently loses{" "}
-                <strong>~{formatMoney(estimatedSunkFeeMinor, selectedPayment.currency)}</strong> in payment gateway fees + GST. For sizing/fit exchanges,{" "}
+                {formatMoney(selectedRefundMinor, selectedOption.currency)} via{" "}
+                {formatPaymentMethod(selectedOption.method)} permanently loses{" "}
+                <strong>~{formatMoney(estimatedSunkFeeMinor, selectedOption.currency)}</strong> in payment gateway fees + GST. For sizing/fit exchanges,{" "}
                 <Link href="/dashboard/bridal-orders" className="font-semibold underline">
                   convert to Bespoke Store Credit
                 </Link>{" "}
@@ -343,7 +403,7 @@ export default function RefundsPage() {
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="Confirm Simulated Refund"
+        title="Confirm Refund"
         description={`Issue ${amountMajor ? amountMajor : "full remaining"} refund (${speed})? This action updates the ledger and triggers refund webhooks.`}
         confirmLabel="Process Refund"
         variant="danger"
