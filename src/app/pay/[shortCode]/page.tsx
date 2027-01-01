@@ -12,6 +12,7 @@ import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatMoney, getCurrencyDecimals, parseMajorToMinor } from "@/lib/money";
+import { buildUpiPaymentUri } from "@/lib/payments/upi-and-bank";
 
 interface PublicLinkData {
   id: string;
@@ -61,6 +62,12 @@ interface PublicLinkData {
   paypalCheckout?: {
     available: boolean;
     mode: string;
+  };
+  highValueAdvisory?: {
+    upiCapExceeded: boolean;
+    upiSingleTrancheLimitMinor: number;
+    recommendedSplitMinor: number;
+    estimatedGatewayFeeSavedMinor: number;
   };
   branding?: {
     brandDisplayName: string;
@@ -790,14 +797,77 @@ export default function PublicPaymentLinkPage() {
                 </div>
               )}
 
+              {/* High-AOV UPI ₹1,00,000 Cap Guard & Cross-Border Fee Saver */}
+              {link.highValueAdvisory?.upiCapExceeded && (
+                <div className="space-y-2 rounded-xl border border-[#D97706]/35 bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
+                  <div className="font-semibold text-[#78350F]">
+                    High-Value Order (&gt; ₹1,00,000 NPCI UPI Limit Guard)
+                  </div>
+                  <p className="text-[11px] leading-relaxed">
+                    Indian retail UPI caps single transfers at ₹1,00,000/day. Use{" "}
+                    <strong>0%-fee NEFT / RTGS / IMPS</strong> below for full instant settlement (saving ~
+                    {formatMoney(link.highValueAdvisory.estimatedGatewayFeeSavedMinor, link.currency)} in card/gateway fees), or pay a{" "}
+                    <strong>₹95,000 cap-safe UPI tranche</strong>.
+                  </p>
+                  {link.allowPartial && link.receivingChannels?.upiVpa && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setPartialMajor("95000.00");
+                        toast.success("UPI QR updated to cap-safe ₹95,000 tranche");
+                      }}
+                    >
+                      Set ₹95,000 UPI Cap-Safe Tranche
+                    </Button>
+                  )}
+                </div>
+              )}
+
               {/* Real Direct UPI & Bank Transfer Channels (if configured by merchant) */}
-              {(link.receivingChannels?.upiUri || link.receivingChannels?.bankTransfer) && (
+              {(link.receivingChannels?.upiUri || link.receivingChannels?.bankTransfer) && (() => {
+                let effectiveUpiUri = link.receivingChannels?.upiUri || null;
+                if (
+                  link.allowPartial &&
+                  link.receivingChannels?.upiVpa &&
+                  link.currency.toUpperCase() === "INR"
+                ) {
+                  try {
+                    const enteredMinor = parseMajorToMinor(partialMajor, "INR");
+                    if (enteredMinor > 0 && enteredMinor <= remainingMinor) {
+                      effectiveUpiUri = buildUpiPaymentUri({
+                        upiVpa: link.receivingChannels.upiVpa,
+                        payeeName: link.receivingChannels.upiPayeeName || link.organization.name,
+                        amountMinor: enteredMinor,
+                        currency: "INR",
+                        transactionRef: link.shortCode.toUpperCase(),
+                        transactionNote: link.title,
+                      });
+                    }
+                  } catch {
+                    // fallback to remaining balance URI
+                  }
+                }
+                return (
                 <div className="space-y-4 rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] p-4">
                   <div className="text-xs font-semibold text-[#172033]">
                     Pay Directly to {link.organization.name}
                   </div>
 
-                  {link.receivingChannels?.upiUri && (
+                  {link.allowPartial && link.receivingChannels?.upiVpa && (
+                    <div className="space-y-1">
+                      <Label htmlFor="upiPartialAmt">UPI / Partial Milestone Amount ({link.currency})</Label>
+                      <Input
+                        id="upiPartialAmt"
+                        value={partialMajor}
+                        onChange={(e) => setPartialMajor(e.target.value)}
+                        className="bg-white"
+                      />
+                    </div>
+                  )}
+
+                  {effectiveUpiUri && (
                     <div className="space-y-3 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-4">
                       <div className="flex items-center justify-between text-xs">
                         <span className="inline-flex items-center gap-1.5 font-semibold text-[#172033]">
@@ -809,12 +879,12 @@ export default function PublicPaymentLinkPage() {
                       </div>
                       <QrCodeVisual
                         title={link.title}
-                        qrPayload={link.receivingChannels.upiUri}
+                        qrPayload={effectiveUpiUri}
                         size={165}
                       />
                       <div className="flex flex-wrap justify-center gap-2">
                         <Button asChild size="sm">
-                          <a href={link.receivingChannels.upiUri}>
+                          <a href={effectiveUpiUri}>
                             <Smartphone className="mr-1.5 h-3.5 w-3.5" /> Open UPI App
                           </a>
                         </Button>
@@ -925,7 +995,8 @@ export default function PublicPaymentLinkPage() {
                     </form>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {/* Simulated Sandbox Checkout (only when link explicitly targets Mock Sandbox) */}
               {link.isSimulated && (

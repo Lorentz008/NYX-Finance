@@ -220,6 +220,12 @@ export async function GET(
           available: paypalCheckoutAvailable,
           mode: conn?.mode ?? link.mode,
         },
+        highValueAdvisory: {
+          upiCapExceeded: link.currency.toUpperCase() === "INR" && remainingMinor > 10_000_000,
+          upiSingleTrancheLimitMinor: 10_000_000,
+          recommendedSplitMinor: 9_500_000,
+          estimatedGatewayFeeSavedMinor: Math.round(remainingMinor * 0.029),
+        },
         receivingChannels: {
           upiUri,
           upiVpa: canShowUpi ? profile.upiVpa : null,

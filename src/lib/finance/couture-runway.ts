@@ -101,6 +101,18 @@ export interface CoutureRunwayReport {
   prepaidVolumeMinor: number;
   codVolumeMinor: number;
   codSharePct: number;
+  unremittedCodMinor: number;
+  delayedCodOver7dMinor: number;
+  codRtoCount: number;
+  estimatedRtoLogisticsBleedMinor: number;
+  ndrAuditCount: number;
+  sunkRefundGatewayFeesMinor: number;
+  storeCreditFeeSavingsMinor: number;
+  frozenDisputeMinor: number;
+  openDisputeCount: number;
+  marketplaceVolumeMinor: number;
+  marketplaceCommissionMinor: number;
+  delayedMarketplacePayoutsMinor: number;
   logisticsPackagingBurnMinor: number;
   trueContributionMarginPct: number;
   totalStoreCapexMinor: number;
@@ -140,56 +152,102 @@ export async function computeCoutureRunwayReport(params: {
 }): Promise<CoutureRunwayReport> {
   const baseCurrency = params.currency.trim().toUpperCase() || "INR";
   const since90d = new Date(Date.now() - 90 * 86_400_000);
+  const nowMs = Date.now();
 
-  const [invoices, allExpenses, allExtTxs, fxSnapshot] = await Promise.all([
-    prisma.invoice.findMany({
-      where: {
-        organizationId: params.organizationId,
-        invoiceStatus: { notIn: ["DRAFT", "CANCELLED"] },
-      },
-      select: {
-        id: true,
-        amountMinor: true,
-        amountPaidMinor: true,
-        subtotalMinor: true,
-        discountMinor: true,
-        taxMinor: true,
-        currency: true,
-        billingSnapshot: true,
-      },
-    }),
-    prisma.expense.findMany({
-      where: {
-        organizationId: params.organizationId,
-      },
-      select: {
-        vendor: true,
-        category: true,
-        amountMinor: true,
-        taxMinor: true,
-        currency: true,
-        description: true,
-        expenseDate: true,
-      },
-    }),
-    prisma.externalTransaction.findMany({
-      where: {
-        organizationId: params.organizationId,
-        status: { in: ["SUCCESSFUL", "REFUNDED", "PARTIALLY_REFUNDED"] },
-      },
-      select: {
-        transactionType: true,
-        status: true,
-        paymentMethod: true,
-        grossAmountMinor: true,
-        feeMinor: true,
-        taxMinor: true,
-        currency: true,
-        provider: true,
-      },
-    }),
-    getFxRatesToBase(baseCurrency),
-  ]);
+  const [invoices, allExpenses, allExtTxs, openDisputes, internalRefunds, unsettledPayouts, fxSnapshot] =
+    await Promise.all([
+      prisma.invoice.findMany({
+        where: {
+          organizationId: params.organizationId,
+          invoiceStatus: { notIn: ["DRAFT", "CANCELLED"] },
+        },
+        select: {
+          id: true,
+          amountMinor: true,
+          amountPaidMinor: true,
+          subtotalMinor: true,
+          discountMinor: true,
+          taxMinor: true,
+          currency: true,
+          billingSnapshot: true,
+        },
+      }),
+      prisma.expense.findMany({
+        where: {
+          organizationId: params.organizationId,
+        },
+        select: {
+          vendor: true,
+          category: true,
+          amountMinor: true,
+          taxMinor: true,
+          currency: true,
+          description: true,
+          expenseDate: true,
+        },
+      }),
+      prisma.externalTransaction.findMany({
+        where: {
+          organizationId: params.organizationId,
+        },
+        select: {
+          transactionType: true,
+          status: true,
+          paymentMethod: true,
+          grossAmountMinor: true,
+          feeMinor: true,
+          taxMinor: true,
+          currency: true,
+          provider: true,
+          transactionDate: true,
+          reconciliationStatus: true,
+          rawData: true,
+        },
+      }),
+      prisma.dispute.findMany({
+        where: {
+          organizationId: params.organizationId,
+          status: { in: ["OPEN", "UNDER_REVIEW", "EVIDENCE_SUBMITTED"] },
+        },
+        select: {
+          amountMinor: true,
+          currency: true,
+        },
+      }),
+      prisma.refund.findMany({
+        where: {
+          organizationId: params.organizationId,
+          status: { in: ["PROCESSED", "PENDING"] },
+        },
+        select: {
+          amountMinor: true,
+          currency: true,
+          payment: {
+            select: {
+              amountMinor: true,
+              feeMinor: true,
+              taxMinor: true,
+              method: true,
+              currency: true,
+            },
+          },
+        },
+      }),
+      prisma.externalPayout.findMany({
+        where: {
+          organizationId: params.organizationId,
+          settlementStage: { notIn: ["SETTLEMENT_COMPLETED", "BANK_VERIFIED"] },
+        },
+        select: {
+          provider: true,
+          netAmountMinor: true,
+          currency: true,
+          initiatedAt: true,
+          createdAt: true,
+        },
+      }),
+      getFxRatesToBase(baseCurrency),
+    ]);
 
   const distinctCurrencies = new Set<string>([baseCurrency]);
   const toBase = (amountMinor: number, srcCurrency: string): number => {
@@ -468,30 +526,73 @@ export async function computeCoutureRunwayReport(params: {
   let totalTxFeeBaseMinor = 0;
   let prepaidVolumeMinor = 0;
   let codVolumeMinor = 0;
+  let unremittedCodMinor = 0;
+  let delayedCodOver7dMinor = 0;
+  let codRtoCount = 0;
+  let ndrAuditCount = 0;
   let returnRefundLossMinor = 0;
+  let sunkRefundGatewayFeesMinor = 0;
   let crossBorderVolumeMinor = 0;
   let crossBorderGatewayFeesMinor = 0;
+  let marketplaceVolumeMinor = 0;
+  let marketplaceExtCommissionMinor = 0;
+
+  const isMarketplaceProvider = (provLower: string) =>
+    /nykaa|pernia|myntra|ajio|amazon|reseller|aza|ogaan/i.test(provLower);
 
   for (const tx of allExtTxs) {
     const grossBase = toBase(tx.grossAmountMinor, tx.currency);
     const feeBase = toBase(tx.feeMinor, tx.currency);
-    const isRefund = tx.transactionType === "REFUND" || tx.status === "REFUNDED";
+    const taxBase = toBase(tx.taxMinor, tx.currency);
+    const methodUpper = (tx.paymentMethod || "").toUpperCase();
+    const provLower = (tx.provider || "").toLowerCase();
+    const rawStr = tx.rawData ? JSON.stringify(tx.rawData).toLowerCase() : "";
+    const isCod =
+      methodUpper === "COD" ||
+      provLower.includes("shiprocket") ||
+      provLower.includes("delhivery");
+    const ageDays = Math.floor((nowMs - tx.transactionDate.getTime()) / 86_400_000);
+    const isRefund =
+      tx.transactionType === "REFUND" ||
+      tx.status === "REFUNDED" ||
+      tx.status === "PARTIALLY_REFUNDED";
+
+    if (isCod && (tx.status === "FAILED" || tx.status === "CANCELLED" || isRefund || rawStr.includes("rto") || rawStr.includes("ndr"))) {
+      codRtoCount += 1;
+      if (tx.status === "FAILED" || rawStr.includes("ndr") || rawStr.includes("unreachable")) {
+        ndrAuditCount += 1;
+      }
+    }
+
+    if (isCod && tx.status === "PENDING") {
+      unremittedCodMinor += grossBase;
+      if (ageDays > 7) {
+        delayedCodOver7dMinor += grossBase;
+      }
+    }
+
+    if (tx.status !== "SUCCESSFUL" && !isRefund) {
+      continue;
+    }
 
     if (isRefund) {
       returnRefundLossMinor += grossBase;
+      sunkRefundGatewayFeesMinor += feeBase + taxBase;
     } else {
       totalTxSuccessBaseMinor += grossBase;
       totalTxFeeBaseMinor += feeBase;
-      const methodUpper = (tx.paymentMethod || "").toUpperCase();
-      const provLower = (tx.provider || "").toLowerCase();
-      if (
-        methodUpper === "COD" ||
-        provLower.includes("shiprocket") ||
-        provLower.includes("delhivery")
-      ) {
+      if (isCod) {
         codVolumeMinor += grossBase;
+        if (tx.reconciliationStatus === "UNRECONCILED" && ageDays > 7) {
+          unremittedCodMinor += grossBase;
+          delayedCodOver7dMinor += grossBase;
+        }
       } else {
         prepaidVolumeMinor += grossBase;
+      }
+      if (isMarketplaceProvider(provLower)) {
+        marketplaceVolumeMinor += grossBase;
+        marketplaceExtCommissionMinor += feeBase;
       }
       if (tx.currency.toUpperCase() !== baseCurrency) {
         crossBorderVolumeMinor += grossBase;
@@ -499,6 +600,43 @@ export async function computeCoutureRunwayReport(params: {
       }
     }
   }
+
+  for (const r of internalRefunds) {
+    const refBase = toBase(r.amountMinor, r.currency);
+    returnRefundLossMinor += refBase;
+    if (r.payment && r.payment.amountMinor > 0) {
+      const ratio = Math.min(1, r.amountMinor / r.payment.amountMinor);
+      const origFeeBase = toBase(r.payment.feeMinor + r.payment.taxMinor, r.payment.currency);
+      sunkRefundGatewayFeesMinor += Math.round(origFeeBase * ratio);
+    }
+  }
+
+  // Fallback conservative 2.36% (2% + 18% GST) estimate on PSP refunds if gateway didn't populate retained fee line
+  const storeCreditFeeSavingsMinor =
+    sunkRefundGatewayFeesMinor > 0
+      ? sunkRefundGatewayFeesMinor
+      : Math.round(returnRefundLossMinor * 0.0236);
+
+  // Average Indian fashion RTO forward+reverse logistics loss midpoint ~INR 425/parcel
+  const rtoPerParcelBase = toBase(42_500, "INR");
+  const estimatedRtoLogisticsBleedMinor = codRtoCount * rtoPerParcelBase;
+
+  let frozenDisputeMinor = 0;
+  for (const d of openDisputes) {
+    frozenDisputeMinor += toBase(d.amountMinor, d.currency);
+  }
+  const openDisputeCount = openDisputes.length;
+
+  let delayedMarketplacePayoutsMinor = 0;
+  for (const p of unsettledPayouts) {
+    const refDate = p.initiatedAt ?? p.createdAt;
+    const ageDays = Math.floor((nowMs - refDate.getTime()) / 86_400_000);
+    if (ageDays > 15 || isMarketplaceProvider((p.provider || "").toLowerCase())) {
+      delayedMarketplacePayoutsMinor += toBase(p.netAmountMinor, p.currency);
+    }
+  }
+  const marketplaceCommissionMinor =
+    totalResellerCommissionPaidMinor + marketplaceExtCommissionMinor;
 
   const totalRevenueDenominator = Math.max(totalInvoiceBaseMinor, totalTxSuccessBaseMinor);
   const codSharePct =
@@ -589,6 +727,18 @@ export async function computeCoutureRunwayReport(params: {
     prepaidVolumeMinor,
     codVolumeMinor,
     codSharePct,
+    unremittedCodMinor,
+    delayedCodOver7dMinor,
+    codRtoCount,
+    estimatedRtoLogisticsBleedMinor,
+    ndrAuditCount,
+    sunkRefundGatewayFeesMinor,
+    storeCreditFeeSavingsMinor,
+    frozenDisputeMinor,
+    openDisputeCount,
+    marketplaceVolumeMinor,
+    marketplaceCommissionMinor,
+    delayedMarketplacePayoutsMinor,
     logisticsPackagingBurnMinor,
     trueContributionMarginPct,
     totalStoreCapexMinor,

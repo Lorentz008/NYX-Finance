@@ -49,6 +49,9 @@ export default function DisputesPage() {
   const [pushToProvider, setPushToProvider] = useState(false);
   const [providerConnId, setProviderConnId] = useState("");
   const [providerDisputeId, setProviderDisputeId] = useState("");
+  const [sealTagId, setSealTagId] = useState("");
+  const [courierPodRef, setCourierPodRef] = useState("");
+  const [trialSignedDate, setTrialSignedDate] = useState("");
   const [saving, setSaving] = useState(false);
 
   const { data, isLoading } = useQuery<{ disputes: DisputeRow[] }>({
@@ -73,6 +76,29 @@ export default function DisputesPage() {
     setNotes(d.internalNotes || "");
     setPushToProvider(false);
     setProviderDisputeId("");
+    setSealTagId("");
+    setCourierPodRef("");
+    setTrialSignedDate("");
+  }
+
+  function applyWardrobingRebuttal() {
+    if (!selected) return;
+    const customerLabel = selected.payment.customer?.name || "Cardholder";
+    const lines = [
+      `BESPOKE & TAMPER-SEAL ANTI-WARDROBING REBUTTAL (${formatMoney(selected.amountMinor, selected.currency)}):`,
+      `1. Customer ${customerLabel} authorized payment ${selected.paymentId} for bespoke / luxury apparel.`,
+      sealTagId.trim()
+        ? `2. Dispatched with serialized tamper-evident security seal ID: ${sealTagId.trim()} (return ineligible once seal broken/worn).`
+        : "2. Dispatched with serialized tamper-evident security seal & photographic QC dispatch log.",
+      trialSignedDate
+        ? `3. Custom sizing / studio fitting approved by client on ${trialSignedDate}. Made-to-order goods are final sale per checkout terms.`
+        : "3. Custom made-to-order / altered apparel acknowledged in checkout return policy.",
+      courierPodRef.trim()
+        ? `4. Signed Courier Proof of Delivery (POD / AWB): ${courierPodRef.trim()}.`
+        : "4. Tracked insured courier delivery confirmed at billing/shipping address.",
+    ];
+    setEvidence(lines.join("\n"));
+    toast.success("Wardrobing & bespoke rebuttal generated");
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -199,6 +225,37 @@ export default function DisputesPage() {
                 <option value="WON">Won (Resolved in Merchant Favor)</option>
                 <option value="LOST">Lost</option>
               </Select>
+            </div>
+            <div className="space-y-2 rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[#172033]">
+                  Wardrobing &amp; Bespoke Chargeback Shield
+                </span>
+                <Button type="button" size="sm" variant="secondary" onClick={applyWardrobingRebuttal}>
+                  Generate Rebuttal
+                </Button>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <Input
+                  value={sealTagId}
+                  onChange={(e) => setSealTagId(e.target.value)}
+                  placeholder="Tamper Seal # (e.g. SEAL-409)"
+                  className="bg-white"
+                />
+                <Input
+                  value={courierPodRef}
+                  onChange={(e) => setCourierPodRef(e.target.value)}
+                  placeholder="AWB / Courier POD #"
+                  className="bg-white"
+                />
+                <Input
+                  type="date"
+                  value={trialSignedDate}
+                  onChange={(e) => setTrialSignedDate(e.target.value)}
+                  title="Fitting / alteration sign-off date"
+                  className="bg-white"
+                />
+              </div>
             </div>
             <div className="space-y-1.5">
               <Label>Evidence Summary</Label>

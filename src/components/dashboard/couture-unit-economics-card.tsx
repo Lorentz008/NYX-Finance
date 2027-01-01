@@ -42,6 +42,18 @@ interface CoutureRunwayResponse {
     prepaidVolumeMinor: number;
     codVolumeMinor: number;
     codSharePct: number;
+    unremittedCodMinor?: number;
+    delayedCodOver7dMinor?: number;
+    codRtoCount?: number;
+    estimatedRtoLogisticsBleedMinor?: number;
+    ndrAuditCount?: number;
+    sunkRefundGatewayFeesMinor?: number;
+    storeCreditFeeSavingsMinor?: number;
+    frozenDisputeMinor?: number;
+    openDisputeCount?: number;
+    marketplaceVolumeMinor?: number;
+    marketplaceCommissionMinor?: number;
+    delayedMarketplacePayoutsMinor?: number;
     logisticsPackagingBurnMinor: number;
     trueContributionMarginPct: number;
     totalStoreCapexMinor: number;
@@ -206,6 +218,54 @@ export function CoutureUnitEconomicsCard() {
             </div>
             <div className="mt-0.5 text-[11px] text-[#64748B]">
               Ads: {formatMoney(r.marketingBurnMinor, c)} · Pkg: {formatMoney(r.logisticsPackagingBurnMinor, c)}
+            </div>
+          </div>
+        </div>
+
+        {/* COD Remittance Lag, Sunk Fees, Chargeback Freeze & Marketplace Lag */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">COD Cash Hold &amp; RTO Bleed</div>
+            <div className="nyx-num mt-1 text-base font-semibold text-[#172033]">
+              {formatMoney(r.unremittedCodMinor ?? 0, c)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#64748B]">
+              &gt;7d delayed: {formatMoney(r.delayedCodOver7dMinor ?? 0, c)} · {r.codRtoCount ?? 0} RTO (
+              {formatMoney(r.estimatedRtoLogisticsBleedMinor ?? 0, c)})
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">Sunk Refund Gateway Fees</div>
+            <div className="nyx-num mt-1 text-base font-semibold text-[#D97706]">
+              {formatMoney(r.sunkRefundGatewayFeesMinor ?? 0, c)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#16A36A]">
+              Store credit saves ~{formatMoney(r.storeCreditFeeSavingsMinor ?? 0, c)}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">Chargebacks &amp; Frozen Liquidity</div>
+            <div
+              className={`nyx-num mt-1 text-base font-semibold ${
+                (r.frozenDisputeMinor ?? 0) > 0 ? "text-[#DC4545]" : "text-[#172033]"
+              }`}
+            >
+              {formatMoney(r.frozenDisputeMinor ?? 0, c)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#64748B]">
+              {r.openDisputeCount ?? 0} active dispute(s) · {r.ndrAuditCount ?? 0} NDR flag(s)
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-3.5 text-xs">
+            <div className="font-medium text-[#64748B]">Marketplace Cut &amp; 15d+ Hold</div>
+            <div className="nyx-num mt-1 text-base font-semibold text-[#172033]">
+              {formatMoney(r.marketplaceCommissionMinor ?? 0, c)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#64748B]">
+              15d+ unsettled payouts: {formatMoney(r.delayedMarketplacePayoutsMinor ?? 0, c)}
             </div>
           </div>
         </div>

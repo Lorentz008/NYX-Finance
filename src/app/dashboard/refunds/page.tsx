@@ -46,6 +46,7 @@ interface RefundablePayment {
   amountMinor: number;
   refundedMinor: number;
   currency: string;
+  method?: string;
   status: string;
   customer: { name: string } | null;
 }
@@ -87,13 +88,29 @@ export default function RefundsPage() {
   const refundable = (paymentsData?.payments ?? []).filter(
     (p) => p.amountMinor - p.refundedMinor > 0
   );
+  const selectedPayment = refundable.find((p) => p.id === (selectedPaymentId || refundable[0]?.id));
+  const selectedRefundMinor = (() => {
+    if (!selectedPayment) return 0;
+    if (!amountMajor.trim()) return Math.max(0, selectedPayment.amountMinor - selectedPayment.refundedMinor);
+    try {
+      return parseMajorToMinor(amountMajor, selectedPayment.currency);
+    } catch {
+      return 0;
+    }
+  })();
+  const estimatedSunkFeeMinor =
+    selectedPayment && selectedPayment.method !== "UPI"
+      ? Math.round(selectedRefundMinor * 0.0236)
+      : 0;
 
   async function executeRefund() {
     const targetId = selectedPaymentId || refundable[0]?.id;
     if (!targetId) return;
     setBusy(true);
     try {
-      const amountMinor = amountMajor ? parseMajorToMinor(amountMajor) : undefined;
+      const amountMinor = amountMajor
+        ? parseMajorToMinor(amountMajor, selectedPayment?.currency || "INR")
+        : undefined;
       const res = await fetch("/api/v1/refunds", {
         method: "POST",
         headers: {
@@ -303,6 +320,18 @@ export default function RefundsPage() {
               <Label>Reason</Label>
               <Input value={reason} onChange={(e) => setReason(e.target.value)} />
             </div>
+            {selectedPayment && selectedRefundMinor > 0 && (
+              <div className="rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] p-3 text-[11px] text-[#92400E]">
+                <strong>Non-Refundable Gateway Fee Alert:</strong> Refunding{" "}
+                {formatMoney(selectedRefundMinor, selectedPayment.currency)} via{" "}
+                {formatPaymentMethod(selectedPayment.method || "CARD_CREDIT")} permanently loses{" "}
+                <strong>~{formatMoney(estimatedSunkFeeMinor, selectedPayment.currency)}</strong> in payment gateway fees + GST. For sizing/fit exchanges,{" "}
+                <Link href="/dashboard/bridal-orders" className="font-semibold underline">
+                  convert to Bespoke Store Credit
+                </Link>{" "}
+                to keep 100% liquidity.
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
               <Button type="submit">Review Refund</Button>

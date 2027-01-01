@@ -368,9 +368,35 @@ export default function PaymentLinksPage() {
           <form onSubmit={handleCreate} className="space-y-4">
             <div className="flex flex-wrap gap-1.5">
               {[
-                { label: "50% Bridal Advance", title: "Bridal Couture — 50% Booking Advance", partial: true },
-                { label: "30% Trial Installment", title: "Atelier Fitting — 30% Milestone", partial: true },
-                { label: "100% Ready-to-Ship", title: "Pret Collection — Full Payment", partial: false },
+                {
+                  label: "50% Bridal Advance",
+                  title: "Bridal Couture — 50% Booking Advance",
+                  partial: true,
+                },
+                {
+                  label: "30% Trial Installment",
+                  title: "Atelier Fitting — 30% Milestone",
+                  partial: true,
+                },
+                {
+                  label: "Partial-COD RTO Guard",
+                  title: "Partial-COD Confirmation Deposit (RTO Guard)",
+                  partial: true,
+                  amount: "500.00",
+                  desc: "Prepaid confirmation deposit to verify intent and prevent COD RTO loss; remaining balance due on delivery.",
+                },
+                {
+                  label: ">₹1L UPI Split Milestone",
+                  title: "Couture Milestone (NPCI UPI ₹1L Cap Safe)",
+                  partial: true,
+                  amount: "95000.00",
+                  desc: "Split tranche under ₹1,00,000 daily UPI limit (or pay full via 0%-fee NEFT/RTGS).",
+                },
+                {
+                  label: "100% Ready-to-Ship",
+                  title: "Pret Collection — Full Payment",
+                  partial: false,
+                },
               ].map((preset) => (
                 <button
                   key={preset.label}
@@ -378,6 +404,12 @@ export default function PaymentLinksPage() {
                   onClick={() => {
                     setTitle(preset.title);
                     setAllowPartial(preset.partial);
+                    if ("amount" in preset && preset.amount) {
+                      setAmountMajor(preset.amount);
+                    }
+                    if ("desc" in preset && preset.desc) {
+                      setDescription(preset.desc);
+                    }
                   }}
                   className="rounded-full border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[11px] font-medium text-[#172033] hover:border-[#635BFF]"
                 >
