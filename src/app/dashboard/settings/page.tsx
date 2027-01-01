@@ -12,6 +12,7 @@ import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ReceivingBankCard } from "@/components/dashboard/receiving-bank-card";
+import { PromoRulesCard } from "@/components/dashboard/promo-rules-card";
 import { WhitelabelBrandingCard } from "@/components/dashboard/whitelabel-branding-card";
 import { TwoFactorCard } from "@/components/dashboard/two-factor-card";
 import { OpsDiagnosticsCard } from "@/components/dashboard/ops-diagnostics-card";
@@ -280,6 +281,7 @@ export default function SettingsPage() {
       />
 
       <ReceivingBankCard />
+      <PromoRulesCard />
       <WhitelabelBrandingCard />
       <TwoFactorCard />
       <OpsDiagnosticsCard />

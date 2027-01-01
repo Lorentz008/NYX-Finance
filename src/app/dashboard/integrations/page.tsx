@@ -16,6 +16,7 @@ import { StripeConnectSplitCard } from "@/components/dashboard/stripe-connect-ca
 import { WhatsAppBusinessCard } from "@/components/dashboard/whatsapp-business-card";
 import { BankFeedWebhookCard } from "@/components/dashboard/bank-feed-card";
 import { ShopifyStoreCard } from "@/components/dashboard/shopify-store-card";
+import { CourierIntegrationCard } from "@/components/dashboard/courier-integration-card";
 import {
   Dialog,
   DialogContent,
@@ -334,6 +335,7 @@ export default function IntegrationsPage() {
       {/* Capability Catalog */}
       <ReceivingBankCard />
       <ShopifyStoreCard />
+      <CourierIntegrationCard />
       <WhatsAppBusinessCard />
       <BankFeedWebhookCard />
       <RazorpayRouteCard />

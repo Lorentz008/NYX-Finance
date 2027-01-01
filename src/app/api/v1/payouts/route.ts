@@ -9,6 +9,11 @@ import { generateUtr } from "@/lib/crypto";
 import { executeLiveVendorPayout } from "@/lib/payouts/executor";
 import { dispatchWebhookEvent } from "@/lib/payment-engine/webhooks";
 import { recordAuditLog } from "@/lib/audit";
+import {
+  encodeMakerCheckerHoldReason,
+  extractMakerCheckerConfigFromAddress,
+  shouldHoldForMakerChecker,
+} from "@/lib/payouts/maker-checker";
 
 const payoutSchema = z.object({
   beneficiaryId: z.string().min(1),
@@ -86,20 +91,40 @@ export async function POST(req: NextRequest) {
     const tdsWithheldMinor = Math.round((parsed.amountMinor * tdsBps) / 10_000);
     const netDisbursementMinor = Math.max(1, parsed.amountMinor - tdsWithheldMinor);
 
-    let status: "QUEUED" | "PROCESSING" | "PROCESSED" | "FAILED" =
-      parsed.simulateOutcome === "failed"
+    const makerCheckerConfig = extractMakerCheckerConfigFromAddress(ctx.organization.address);
+    const heldForMakerChecker = shouldHoldForMakerChecker({
+      config: makerCheckerConfig,
+      role: ctx.role,
+      amountMinor: parsed.amountMinor,
+    });
+
+    let status: "QUEUED" | "PROCESSING" | "PROCESSED" | "FAILED" = heldForMakerChecker
+      ? "QUEUED"
+      : parsed.simulateOutcome === "failed"
         ? "FAILED"
         : parsed.simulateOutcome === "queued"
           ? "QUEUED"
           : "PROCESSED";
     let feeMinor = parsed.mode === "UPI" ? 0 : 500;
     let utr: string | null = status === "PROCESSED" ? generateUtr("NYXPAY") : null;
-    let failureReason: string | null =
-      status === "FAILED" ? "Simulated beneficiary bank rejection in demo mode." : null;
+    let failureReason: string | null = heldForMakerChecker
+      ? encodeMakerCheckerHoldReason({
+          makerId: ctx.userId,
+          makerEmail: ctx.userEmail,
+          rail: parsed.executionRail,
+          providerConnectionId: parsed.providerConnectionId || null,
+          razorpayxAccountNumber: parsed.razorpayxAccountNumber || null,
+          razorpayxFundAccountId: parsed.razorpayxFundAccountId || null,
+          accountNumberOrVpa: parsed.accountNumberOrVpa || null,
+          stripeDestinationAccountId: parsed.stripeDestinationAccountId || null,
+        })
+      : status === "FAILED"
+        ? "Simulated beneficiary bank rejection in demo mode."
+        : null;
     let isSimulated = true;
     let providerPayoutRef: string | null = null;
 
-    if (parsed.executionRail === "RAZORPAYX" || parsed.executionRail === "STRIPE") {
+    if (!heldForMakerChecker && (parsed.executionRail === "RAZORPAYX" || parsed.executionRail === "STRIPE")) {
       const liveResult = await executeLiveVendorPayout({
         organizationId: ctx.organization.id,
         rail: parsed.executionRail,

@@ -98,6 +98,13 @@ export default function MobileMoreScreen() {
           </View>
           <Text style={styles.chevron}>Open ›</Text>
         </Pressable>
+        <Pressable style={styles.navRow} onPress={() => router.push("/bridal-orders")}>
+          <View>
+            <Text style={styles.orgName}>Bridal &amp; Couture Orders</Text>
+            <Text style={styles.orgMeta}>Bespoke milestones, cash runway &amp; WhatsApp concierge</Text>
+          </View>
+          <Text style={styles.chevron}>Open ›</Text>
+        </Pressable>
         <Pressable style={styles.navRow} onPress={() => router.push("/customers")}>
           <View>
             <Text style={styles.orgName}>Customers CRM</Text>

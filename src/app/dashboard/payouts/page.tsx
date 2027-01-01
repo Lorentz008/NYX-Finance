@@ -11,6 +11,7 @@ import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { DemoBanner, EmptyState } from "@/components/ui/empty-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { MakerCheckerPanel } from "@/components/dashboard/maker-checker-panel";
 import {
   Dialog,
   DialogContent,
@@ -162,6 +163,29 @@ export default function PayoutsPage() {
     }
   }
 
+  async function decideApproval(
+    id: string,
+    approvalAction: "APPROVE" | "REJECT",
+    status: "PROCESSED" | "FAILED"
+  ) {
+    const res = await fetch(`/api/v1/payouts/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, approvalAction }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      toast.error(json?.error?.message || "Approval action blocked");
+      return;
+    }
+    toast.success(
+      approvalAction === "APPROVE"
+        ? "Dual-control payout approved and released"
+        : "Dual-control payout rejected"
+    );
+    queryClient.invalidateQueries({ queryKey: ["payouts"] });
+  }
+
   return (
     <div className="space-y-5">
       <DemoBanner />
@@ -189,6 +213,9 @@ export default function PayoutsPage() {
           </Button>
         </div>
       </div>
+
+      {/* Maker-Checker Policy */}
+      <MakerCheckerPanel />
 
       {/* Beneficiaries */}
       <div className="grid gap-4 md:grid-cols-3">
@@ -248,30 +275,55 @@ export default function PayoutsPage() {
                       {formatMoney(p.amountMinor, p.currency)}
                     </td>
                     <td className="px-4 py-2.5">
-                      <StatusBadge status={p.status} />
+                      {p.failureReason?.startsWith("MAKER_CHECKER_PENDING_APPROVAL:") ? (
+                        <StatusBadge status="PENDING_APPROVAL" />
+                      ) : (
+                        <StatusBadge status={p.status} />
+                      )}
                     </td>
                     <td className="px-4 py-2.5 font-mono text-[11px] text-[#64748B]">
-                      {p.utr || p.failureReason || "—"}
+                      {p.failureReason?.startsWith("MAKER_CHECKER_PENDING_APPROVAL:")
+                        ? "Awaiting Checker Approval"
+                        : p.utr || p.failureReason || "—"}
                     </td>
                     <td className="px-4 py-2.5 text-[#64748B]">{formatDate(p.createdAt, true)}</td>
                     <td className="px-4 py-2.5 text-right">
-                      {(p.status === "QUEUED" || p.status === "PROCESSING") && (
+                      {p.failureReason?.startsWith("MAKER_CHECKER_PENDING_APPROVAL:") ? (
                         <div className="inline-flex gap-1.5">
                           <Button
                             size="sm"
                             variant="success"
-                            onClick={() => transitionPayout(p.id, "PROCESSED")}
+                            onClick={() => decideApproval(p.id, "APPROVE", "PROCESSED")}
                           >
-                            Process
+                            Approve &amp; Release
                           </Button>
                           <Button
                             size="sm"
                             variant="danger-outline"
-                            onClick={() => transitionPayout(p.id, "FAILED")}
+                            onClick={() => decideApproval(p.id, "REJECT", "FAILED")}
                           >
-                            Fail
+                            Reject
                           </Button>
                         </div>
+                      ) : (
+                        (p.status === "QUEUED" || p.status === "PROCESSING") && (
+                          <div className="inline-flex gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="success"
+                              onClick={() => transitionPayout(p.id, "PROCESSED")}
+                            >
+                              Process
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger-outline"
+                              onClick={() => transitionPayout(p.id, "FAILED")}
+                            >
+                              Fail
+                            </Button>
+                          </div>
+                        )
                       )}
                     </td>
                   </tr>

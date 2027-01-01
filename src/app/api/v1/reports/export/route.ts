@@ -681,12 +681,113 @@ export async function GET(req: NextRequest) {
                 taxRateBps: true,
                 taxMinor: true,
                 lineTotalMinor: true,
+                product: {
+                  select: {
+                    taxCode: true,
+                    type: true,
+                  },
+                },
               },
             },
           },
           orderBy: { issueDate: "asc" },
           take: 5000,
         });
+        const [processedRefunds, cancelledRefundedInvoices] = await Promise.all([
+          prisma.refund.findMany({
+            where: {
+              organizationId: orgId,
+              status: "PROCESSED",
+              ...(dateWhere ? { createdAt: dateWhere } : {}),
+            },
+            include: {
+              payment: {
+                include: {
+                  customer: {
+                    select: { name: true, email: true, taxId: true, billingAddress: true },
+                  },
+                  invoices: {
+                    select: {
+                      invoiceNumber: true,
+                      issueDate: true,
+                      taxMinor: true,
+                      amountMinor: true,
+                    },
+                    take: 1,
+                  },
+                },
+              },
+            },
+            orderBy: { createdAt: "asc" },
+            take: 2000,
+          }),
+          prisma.invoice.findMany({
+            where: {
+              organizationId: orgId,
+              invoiceStatus: "CANCELLED",
+              amountPaidMinor: { gt: 0 },
+              ...(dateWhere ? { issueDate: dateWhere } : {}),
+            },
+            include: {
+              customer: {
+                select: { name: true, email: true, taxId: true, billingAddress: true },
+              },
+              items: {
+                select: {
+                  description: true,
+                  quantityMilli: true,
+                  unitPriceMinor: true,
+                  discountMinor: true,
+                  taxRateBps: true,
+                  taxMinor: true,
+                  lineTotalMinor: true,
+                  product: {
+                    select: {
+                      taxCode: true,
+                      type: true,
+                    },
+                  },
+                },
+              },
+            },
+            orderBy: { issueDate: "asc" },
+            take: 1000,
+          }),
+        ]);
+
+        const creditNotes = [
+          ...processedRefunds.map((ref, idx) => {
+            const linkedInv = ref.payment.invoices[0];
+            const ratio =
+              linkedInv && linkedInv.amountMinor > 0
+                ? Math.min(1, ref.amountMinor / linkedInv.amountMinor)
+                : 0;
+            return {
+              creditNoteNumber: `CRN-REF-${String(idx + 1).padStart(4, "0")}-${ref.id.slice(-4).toUpperCase()}`,
+              issueDate: ref.processedAt ?? ref.createdAt,
+              currency: ref.currency,
+              amountMinor: ref.amountMinor,
+              taxMinor: linkedInv ? Math.round(linkedInv.taxMinor * ratio) : undefined,
+              originalInvoiceNumber: linkedInv?.invoiceNumber ?? null,
+              originalInvoiceDate: linkedInv?.issueDate ?? null,
+              reason: ref.reason || "Processed Customer Refund",
+              customer: ref.payment.customer ?? null,
+            };
+          }),
+          ...cancelledRefundedInvoices.map((inv) => ({
+            creditNoteNumber: `CRN-${inv.invoiceNumber}`,
+            issueDate: inv.updatedAt,
+            currency: inv.currency,
+            amountMinor: inv.amountMinor,
+            taxMinor: inv.taxMinor,
+            originalInvoiceNumber: inv.invoiceNumber,
+            originalInvoiceDate: inv.issueDate,
+            reason: "Cancelled Invoice Credit Note",
+            customer: inv.customer ?? null,
+            items: inv.items,
+          })),
+        ];
+
         const addrObj =
           ctx.organization.address &&
           typeof ctx.organization.address === "object" &&
@@ -704,6 +805,7 @@ export async function GET(req: NextRequest) {
             email: ctx.organization.supportEmail,
           },
           invoices: invoicesForIrp,
+          creditNotes,
         });
         await incrementUsageMetric(orgId, "csv_exports");
         return new NextResponse(JSON.stringify(jsonPayload, null, 2), {
