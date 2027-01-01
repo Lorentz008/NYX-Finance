@@ -66,7 +66,14 @@ function getDecryptionKeyForId(keyId: string): Buffer {
 }
 
 export function isEncryptionConfigured(): boolean {
-  return Boolean(process.env.CREDENTIAL_ENCRYPTION_KEY?.trim());
+  const raw = process.env.CREDENTIAL_ENCRYPTION_KEY?.trim();
+  if (!raw) return false;
+  try {
+    parseKeyMaterial(raw);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function encryptString(plaintext: string): string {
