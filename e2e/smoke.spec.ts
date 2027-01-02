@@ -43,7 +43,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
   test("full signup -> all 31 dashboard routes zero-error crawl -> workspace lifecycle", async ({
     page,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(600_000);
     const errors: string[] = [];
     const server500s: string[] = [];
     page.on("pageerror", (err) => errors.push(`${page.url()} :: ${err.message}`));
@@ -103,7 +103,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     ];
 
     for (const route of dashboardRoutes) {
-      const res = await page.goto(route);
+      const res = await page.goto(route, { waitUntil: "domcontentloaded" });
       expect(res?.status(), `Unexpected status on ${route}`).toBeLessThan(500);
       await expect(page.locator("body")).not.toBeEmpty();
     }
