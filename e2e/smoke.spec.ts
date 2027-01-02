@@ -52,6 +52,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     });
 
     const uniqueEmail = `e2e-${Date.now()}@nyx.test`;
+    await page.addInitScript(() => window.localStorage.setItem("nyx_cookie_consent", "essential"));
     await page.goto("/signup");
     await page.getByLabel(/full name/i).fill("E2E Browser Owner");
     await page.getByLabel(/work email/i).fill(uniqueEmail);
