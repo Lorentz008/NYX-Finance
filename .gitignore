@@ -45,3 +45,6 @@ apps/mobile/android/
 
 # Local DB dumps
 backups/
+
+# Local secrets (never commit)
+.local-secrets/

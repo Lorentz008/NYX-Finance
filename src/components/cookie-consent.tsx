@@ -31,7 +31,7 @@ export function CookieConsent() {
     <div
       role="dialog"
       aria-label="Cookie consent"
-      className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-2xl rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] p-4 shadow-lg"
+      className="fixed bottom-4 right-4 z-50 max-w-xs rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] p-4 shadow-lg"
     >
       <p className="text-xs leading-relaxed text-[#475569]">
         We use strictly necessary cookies to keep you signed in and remember your workspace. We do not use advertising cookies. See our{" "}

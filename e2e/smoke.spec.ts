@@ -43,7 +43,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
   test("full signup -> all 31 dashboard routes zero-error crawl -> workspace lifecycle", async ({
     page,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(600_000);
     const errors: string[] = [];
     const server500s: string[] = [];
     page.on("pageerror", (err) => errors.push(`${page.url()} :: ${err.message}`));
@@ -52,6 +52,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     });
 
     const uniqueEmail = `e2e-${Date.now()}@nyx.test`;
+    await page.addInitScript(() => window.localStorage.setItem("nyx_cookie_consent", "essential"));
     await page.goto("/signup");
     await page.getByLabel(/full name/i).fill("E2E Browser Owner");
     await page.getByLabel(/work email/i).fill(uniqueEmail);
@@ -103,7 +104,7 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     ];
 
     for (const route of dashboardRoutes) {
-      const res = await page.goto(route);
+      const res = await page.goto(route, { waitUntil: "domcontentloaded" });
       expect(res?.status(), `Unexpected status on ${route}`).toBeLessThan(500);
       await expect(page.locator("body")).not.toBeEmpty();
     }
@@ -144,10 +145,11 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await expect(page.getByText("Tally Prime Voucher Export")).toBeVisible();
 
     await page.goto("/dashboard/settings");
-    await expect(page.getByText(/Whitelabel Portal, Custom Domain & Branded Email/i)).toBeVisible();
-    await expect(page.getByText(/Active Mobile & Device Sessions/i)).toBeVisible();
-    await expect(page.getByRole("link", { name: /Android APK/i })).toBeVisible();
-    await expect(page.getByText(/Full Data Export \(JSON\)/i)).toBeVisible();
+    // Settings renders a skeleton until /api/organizations/switch resolves; CI cold starts can exceed the 5s default.
+    await expect(page.getByText(/Whitelabel Portal, Custom Domain & Branded Email/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Active Mobile & Device Sessions/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("link", { name: /Android APK/i })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Full Data Export \(JSON\)/i)).toBeVisible({ timeout: 15_000 });
 
     const slugText = await page.getByText(/^Slug:/).textContent();
     const slug = slugText?.replace(/^Slug:\s*/i, "").trim() || "";

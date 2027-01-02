@@ -2,9 +2,11 @@ import type { NextConfig } from "next";
 
 // NOTE: 'unsafe-inline' for script/style is required for Next.js inline bootstrap scripts and Tailwind;
 // tighten to nonces if/when middleware-based nonce injection is added.
+// E2E-only: next dev needs 'unsafe-eval' for HMR; never set outside Playwright.
+const e2e = process.env.NEXT_E2E === "1";
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://js.stripe.com",
+  `script-src 'self' 'unsafe-inline'${e2e ? " 'unsafe-eval'" : ""} https://checkout.razorpay.com https://js.stripe.com`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",

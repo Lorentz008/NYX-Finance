@@ -1,0 +1,10 @@
+# Gitleaks allowlist.
+# Findings in these paths are intentional test fixtures / doc examples / CI
+# placeholders (e.g. "ci-test-nextauth-secret-..."), not real credentials.
+[allowlist]
+description = "Test fixtures, docs examples, CI placeholder env values"
+paths = [
+  '''tests/.*''',
+  '''src/app/docs/page\.tsx''',
+  '''\.github/workflows/ci\.yml''',
+]

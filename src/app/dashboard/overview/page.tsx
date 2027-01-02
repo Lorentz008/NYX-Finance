@@ -165,6 +165,8 @@ export default function DashboardOverviewPage() {
 
   const { data, isLoading, error } = useQuery<OverviewResponse, Error & { code?: string }>({
     queryKey: ["overview", range, startDate, endDate, providerFilter, currencyFilter],
+    // 4xx is deterministic (e.g. NO_ORGANIZATION after workspace deletion); retrying just delays the empty state.
+    retry: (failureCount, err) => (err.code ? false : failureCount < 3),
     queryFn: async () => {
       const qs = new URLSearchParams({ range });
       if (range === "custom" && startDate) qs.set("startDate", startDate);
