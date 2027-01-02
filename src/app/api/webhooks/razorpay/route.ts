@@ -20,6 +20,7 @@ interface RazorpayWebhookPayload {
       entity?: {
         id: string;
         order_id?: string;
+        // qr_code.credited / virtual_account.credited carry the payment entity too
         amount?: number;
         currency?: string;
         status?: string;
@@ -27,6 +28,8 @@ interface RazorpayWebhookPayload {
         error_description?: string;
       };
     };
+    qr_code?: { entity?: { id: string; status?: string } };
+    virtual_account?: { entity?: { id: string; status?: string } };
     refund?: {
       entity?: {
         id: string;
@@ -133,7 +136,7 @@ export async function POST(req: NextRequest) {
 
     if (order) {
       const targetPayment = order.payments[0];
-      if (parsed.event === "payment.captured" && targetPayment) {
+      if ((parsed.event === "payment.captured" || parsed.event === "qr_code.credited" || parsed.event === "virtual_account.credited") && targetPayment) {
         await prisma.$transaction([
           prisma.payment.update({
             where: { id: targetPayment.id },
