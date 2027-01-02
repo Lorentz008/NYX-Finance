@@ -8,7 +8,7 @@ describe("SupabaseStorageProvider", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetch = vi.fn();
-    global.fetch = mockFetch;
+    global.fetch = mockFetch as unknown as typeof fetch;
 
     provider = new SupabaseStorageProvider({
       url: "https://test.supabase.co",

@@ -20,9 +20,9 @@ describe("R2StorageProvider", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockSend = vi.fn();
-    (S3Client as any).mockImplementation(() => ({
-      send: mockSend,
-    }));
+    (S3Client as any).mockImplementation(function () {
+      return { send: mockSend };
+    });
 
     provider = new R2StorageProvider({
       endpoint: "https://test.r2.cloudflarestorage.com",
