@@ -43,6 +43,8 @@ import {
   ShieldCheck,
   GraduationCap,
   Gem,
+  HandCoins,
+  Scale,
 } from "lucide-react";
 import { COUNTRY_MARKET_PRESETS } from "@nyx/financial-core";
 import { toast } from "sonner";
@@ -91,6 +93,8 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/dashboard/refunds", label: "Refunds", icon: RotateCcw },
       { href: "/dashboard/settlements", label: "Settlements", icon: Landmark },
       { href: "/dashboard/reconciliation", label: "Reconciliation", icon: GitCompareArrows },
+      { href: "/dashboard/payouts", label: "Payouts", icon: HandCoins },
+      { href: "/dashboard/disputes", label: "Disputes", icon: Scale },
     ],
   },
   {
