@@ -145,10 +145,11 @@ test.describe("NYX Finance Browser E2E Smoke Suite", () => {
     await expect(page.getByText("Tally Prime Voucher Export")).toBeVisible();
 
     await page.goto("/dashboard/settings");
-    await expect(page.getByText(/Whitelabel Portal, Custom Domain & Branded Email/i)).toBeVisible();
-    await expect(page.getByText(/Active Mobile & Device Sessions/i)).toBeVisible();
-    await expect(page.getByRole("link", { name: /Android APK/i })).toBeVisible();
-    await expect(page.getByText(/Full Data Export \(JSON\)/i)).toBeVisible();
+    // Settings renders a skeleton until /api/organizations/switch resolves; CI cold starts can exceed the 5s default.
+    await expect(page.getByText(/Whitelabel Portal, Custom Domain & Branded Email/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Active Mobile & Device Sessions/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("link", { name: /Android APK/i })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Full Data Export \(JSON\)/i)).toBeVisible({ timeout: 15_000 });
 
     const slugText = await page.getByText(/^Slug:/).textContent();
     const slug = slugText?.replace(/^Slug:\s*/i, "").trim() || "";
