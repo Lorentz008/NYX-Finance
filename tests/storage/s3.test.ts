@@ -20,9 +20,9 @@ describe("S3StorageProvider", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockSend = vi.fn();
-    (S3Client as any).mockImplementation(() => ({
-      send: mockSend,
-    }));
+    (S3Client as any).mockImplementation(function () {
+      return { send: mockSend };
+    });
 
     provider = new S3StorageProvider({
       endpoint: "https://s3.us-east-1.amazonaws.com",

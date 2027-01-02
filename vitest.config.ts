@@ -11,9 +11,10 @@ export default defineConfig({
       reporter: ["text-summary", "lcov"],
       include: ["src/lib/**", "src/app/api/**"],
       thresholds: {
-        // Ratchet: locked at the 2027-01 baseline (63/54/78); raise as coverage grows.
+        // Ratchet: locked at the 2027-01 baseline; raise as coverage grows.
+        // vitest 4 counts v8 functions lower than vitest 3 (same code: 77.65 -> 68.8).
         lines: 60,
-        functions: 75,
+        functions: 65,
         statements: 60,
         branches: 50,
       },
